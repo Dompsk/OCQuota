@@ -1,0 +1,668 @@
+import AppKit
+import Foundation
+import SQLite3
+
+public enum UsageLoaderError: Error, CustomStringConvertible, Sendable {
+  case failed(String)
+
+  public var description: String {
+    switch self {
+    case .failed(let message): return message
+    }
+  }
+}
+
+public struct OpenCodeCLI: Sendable {
+  public typealias Runner = @Sendable (String) throws -> Data
+
+  private let runner: Runner
+
+  public init(runner: @escaping Runner) {
+    self.runner = runner
+  }
+
+  public init() {
+    self.runner = Self.system
+  }
+
+  public func get<T: Decodable>(_ path: String, as: T.Type) throws -> T {
+    try JSONDecoder().decode(T.self, from: runner(path))
+  }
+
+  public func getRaw(_ path: String) throws -> Data {
+    try runner(path)
+  }
+
+  public static func system(_ path: String) throws -> Data {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = [
+      "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      "opencode",
+      "api",
+      "get",
+      path,
+    ]
+    let stdout = Pipe()
+    let stderr = Pipe()
+    process.standardOutput = stdout
+    process.standardError = stderr
+    try process.run()
+    let data = stdout.fileHandleForReading.readDataToEndOfFile()
+    let errorData = stderr.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+
+    guard process.terminationStatus == 0 else {
+      let message = String(data: errorData, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      throw UsageLoaderError.failed(message?.isEmpty == false ? message! : "opencode api ล้มเหลว")
+    }
+    return data
+  }
+}
+
+public struct HTTPClient: Sendable {
+  public typealias Fetcher = @Sendable (URLRequest) throws -> Data
+
+  private let fetcher: Fetcher
+
+  public init(fetcher: @escaping Fetcher) {
+    self.fetcher = fetcher
+  }
+
+  public init() {
+    self.fetcher = Self.system
+  }
+
+  public func get<T: Decodable>(_ urlString: String, headers: [String: String] = [:], as: T.Type) throws -> T {
+    guard let url = URL(string: urlString) else {
+      throw UsageLoaderError.failed("Invalid URL: \(urlString)")
+    }
+    var request = URLRequest(url: url, timeoutInterval: 4.0)
+    request.httpMethod = "GET"
+    for (k, v) in headers {
+      request.setValue(v, forHTTPHeaderField: k)
+    }
+    let data = try fetcher(request)
+    return try JSONDecoder().decode(T.self, from: data)
+  }
+
+  public static func system(_ request: URLRequest) throws -> Data {
+    let semaphore = DispatchSemaphore(value: 0)
+    let resultSlot = LockedSlot<Result<Data, Error>>(.failure(UsageLoaderError.failed("timeout")))
+    let task = URLSession.shared.dataTask(with: request) { data, response, error in
+      defer { semaphore.signal() }
+      if let error {
+        resultSlot.set(.failure(error))
+        return
+      }
+      if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+        resultSlot.set(.failure(UsageLoaderError.failed("HTTP \(http.statusCode)")))
+        return
+      }
+      resultSlot.set(.success(data ?? Data()))
+    }
+    task.resume()
+    _ = semaphore.wait(timeout: .now() + 4.5)
+    return try resultSlot.get().get()
+  }
+}
+
+public enum LocalOpenCodeStateReader {
+  private struct CLIModelFile: Decodable {
+    struct Entry: Decodable {
+      let providerID: String?
+      let modelID: String
+    }
+    let recent: [Entry]?
+  }
+
+  private struct DraftPromptDoc: Decodable {
+    struct ModelRef: Decodable {
+      let providerID: String?
+      let modelID: String
+    }
+    let model: ModelRef?
+  }
+
+  private struct TabsRecentState: Decodable {
+    let key: String?
+  }
+
+  private struct WorkspaceModelSelection: Decodable {
+    struct SessionChoiceEntry: Decodable {
+      struct Choice: Decodable {
+        let providerID: String?
+        let modelID: String
+      }
+      let choice: Choice?
+    }
+    let session: [String: SessionChoiceEntry]?
+  }
+
+  private static func watchedPaths() -> [String] {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    return [
+      "\(home)/Library/Application Support/ai.opencode.desktop/drafts.sqlite",
+      "\(home)/Library/Application Support/ai.opencode.desktop/drafts.sqlite-wal",
+      "\(home)/.local/state/opencode/model.json",
+      "\(home)/.local/share/opencode/opencode.db-wal",
+    ]
+  }
+
+  /// Fast O(1) stat fingerprint used to detect model/tab/session switches within 2 seconds.
+  public static func stateFingerprint() -> String {
+    let fm = FileManager.default
+    return watchedPaths().map { path -> String in
+      guard let attrs = try? fm.attributesOfItem(atPath: path) else { return "-" }
+      let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+      let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+      return "\(Int64(mtime * 1000)):\(size)"
+    }.joined(separator: "|")
+  }
+
+  public static func read() -> LocalOpenCodeModelState {
+    let fm = FileManager.default
+    let home = fm.homeDirectoryForCurrentUser.path
+
+    // 1. Read OpenCode CLI selected model from ~/.local/state/opencode/model.json
+    let cliModelPath = "\(home)/.local/state/opencode/model.json"
+    var cliModel: SessionModel?
+    var cliUpdatedAt: Date?
+    if let data = fm.contents(atPath: cliModelPath),
+       let decoded = try? JSONDecoder().decode(CLIModelFile.self, from: data),
+       let first = decoded.recent?.first
+    {
+      cliModel = SessionModel(id: first.modelID, providerID: first.providerID)
+      cliUpdatedAt = (try? fm.attributesOfItem(atPath: cliModelPath))?[.modificationDate] as? Date
+    }
+
+    // 2. Read OpenCode Desktop active tab & live per-session draft models from drafts.sqlite
+    let draftsPath = "\(home)/Library/Application Support/ai.opencode.desktop/drafts.sqlite"
+    let draftsWalPath = "\(draftsPath)-wal"
+    var desktopModels: [String: SessionModel] = [:]
+    var desktopActiveSessionID: String?
+    var desktopUpdatedAt: Date?
+
+    let dbMtime = (try? fm.attributesOfItem(atPath: draftsPath))?[.modificationDate] as? Date
+    let walMtime = (try? fm.attributesOfItem(atPath: draftsWalPath))?[.modificationDate] as? Date
+    if let a = dbMtime, let b = walMtime {
+      desktopUpdatedAt = max(a, b)
+    } else {
+      desktopUpdatedAt = walMtime ?? dbMtime
+    }
+
+    if fm.fileExists(atPath: draftsPath) {
+      var db: OpaquePointer?
+      if sqlite3_open_v2(draftsPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db {
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 200)
+
+        // 2a. Read workspace:model-selection from state table (base layer)
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT value FROM state WHERE key = 'workspace:model-selection';", -1, &stmt, nil) == SQLITE_OK {
+          defer { sqlite3_finalize(stmt) }
+          while sqlite3_step(stmt) == SQLITE_ROW {
+            if let cStr = sqlite3_column_text(stmt, 0) {
+              let jsonStr = String(cString: cStr)
+              if let parsed = try? JSONDecoder().decode(WorkspaceModelSelection.self, from: Data(jsonStr.utf8)),
+                 let sessions = parsed.session
+              {
+                for (sesID, entry) in sessions {
+                  if let choice = entry.choice {
+                    desktopModels[sesID] = SessionModel(id: choice.modelID, providerID: choice.providerID)
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // 2b. Read document table prompt drafts (highest priority - written immediately on dropdown change)
+        var docStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT key, value FROM document WHERE key LIKE '%:session:%:prompt';", -1, &docStmt, nil) == SQLITE_OK {
+          defer { sqlite3_finalize(docStmt) }
+          while sqlite3_step(docStmt) == SQLITE_ROW {
+            guard let kPtr = sqlite3_column_text(docStmt, 0),
+                  let vPtr = sqlite3_column_text(docStmt, 1)
+            else { continue }
+            let key = String(cString: kPtr)
+            let val = String(cString: vPtr)
+            if let sesID = extractSessionID(fromDocumentKey: key),
+               let parsed = try? JSONDecoder().decode(DraftPromptDoc.self, from: Data(val.utf8)),
+               let model = parsed.model
+            {
+              desktopModels[sesID] = SessionModel(id: model.modelID, providerID: model.providerID)
+            }
+          }
+        }
+
+        // 2c. Read active tab from state table (tabs.recent)
+        var tabStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT value FROM state WHERE key = 'tabs.recent' ORDER BY updated_at DESC LIMIT 1;", -1, &tabStmt, nil) == SQLITE_OK {
+          defer { sqlite3_finalize(tabStmt) }
+          if sqlite3_step(tabStmt) == SQLITE_ROW, let vPtr = sqlite3_column_text(tabStmt, 0) {
+            let val = String(cString: vPtr)
+            if let parsed = try? JSONDecoder().decode(TabsRecentState.self, from: Data(val.utf8)),
+               let tabKey = parsed.key,
+               let range = tabKey.range(of: "/session/")
+            {
+              let candidate = String(tabKey[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+              if !candidate.isEmpty {
+                desktopActiveSessionID = candidate
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return LocalOpenCodeModelState(
+      desktopActiveSessionID: desktopActiveSessionID,
+      desktopSessionModels: desktopModels,
+      desktopUpdatedAt: desktopUpdatedAt,
+      cliRecentModel: cliModel,
+      cliUpdatedAt: cliUpdatedAt
+    )
+  }
+
+  private static func extractSessionID(fromDocumentKey key: String) -> String? {
+    guard let start = key.range(of: ":session:"),
+          let end = key.range(of: ":prompt", options: .backwards),
+          start.upperBound < end.lowerBound
+    else { return nil }
+    return String(key[start.upperBound..<end.lowerBound])
+  }
+}
+
+public enum LocalToolInspector {
+  private struct GeminiGoogleAccounts: Decodable {
+    let active: String?
+  }
+
+  public static func scan(openCodeVersion: String? = nil) -> [ExternalToolDisplay] {
+    let fm = FileManager.default
+    let home = fm.homeDirectoryForCurrentUser.path
+    let runningNames = Set(
+      NSWorkspace.shared.runningApplications.compactMap { $0.localizedName?.lowercased() }
+    )
+
+    var tools: [ExternalToolDisplay] = []
+
+    let geminiBin = ["/opt/homebrew/bin/gemini", "/usr/local/bin/gemini"].first { fm.isExecutableFile(atPath: $0) }
+    let accountsPath = "\(home)/.gemini/google_accounts.json"
+    let oauthPath = "\(home)/.gemini/oauth_creds.json"
+    var geminiAccount: String?
+    if let data = fm.contents(atPath: accountsPath),
+       let decoded = try? JSONDecoder().decode(GeminiGoogleAccounts.self, from: data),
+       let active = decoded.active, !active.isEmpty
+    {
+      geminiAccount = active
+    }
+    let hasGeminiOAuth = fm.fileExists(atPath: oauthPath)
+
+    if geminiBin != nil || geminiAccount != nil {
+      let badge: String
+      let detail: String
+      if let account = geminiAccount {
+        badge = hasGeminiOAuth ? "ล็อกอินแล้ว" : "ตั้งค่าแล้ว"
+        detail = "บัญชี: \(account) · ดูโควต้าได้ใน Google AI Studio"
+      } else {
+        badge = "ติดตั้งแล้ว"
+        detail = "พบคำสั่ง gemini CLI แต่ยังไม่พบการล็อกอิน"
+      }
+      tools.append(
+        ExternalToolDisplay(
+          id: "gemini-cli",
+          name: "Gemini CLI",
+          statusBadge: badge,
+          isRunning: hasGeminiOAuth,
+          detail: detail,
+          dashboardURL: "https://aistudio.google.com/usage",
+          dashboardLabel: "AI Studio"
+        )
+      )
+    }
+
+    let hasClaudeApp = fm.fileExists(atPath: "/Applications/Claude.app")
+    let claudeRunning = runningNames.contains { $0.contains("claude") }
+    if hasClaudeApp || claudeRunning {
+      tools.append(
+        ExternalToolDisplay(
+          id: "claude",
+          name: "Claude",
+          statusBadge: claudeRunning ? "กำลังเปิดอยู่" : "ติดตั้งแล้ว",
+          isRunning: claudeRunning,
+          detail: "โควต้าและรอบรีเซ็ตของ Claude ดูได้จากหน้า Usage บนเว็บ",
+          dashboardURL: "https://claude.ai/settings/usage",
+          dashboardLabel: "Claude Usage"
+        )
+      )
+    }
+
+    let hasAGApp = fm.fileExists(atPath: "/Applications/Antigravity.app")
+    let hasAGIDE = fm.fileExists(atPath: "/Applications/Antigravity IDE.app")
+    let agRunning = runningNames.contains { $0.contains("antigravity") }
+    if hasAGApp || hasAGIDE || agRunning {
+      let apps = [hasAGApp ? "App" : nil, hasAGIDE ? "IDE" : nil].compactMap { $0 }.joined(separator: " + ")
+      tools.append(
+        ExternalToolDisplay(
+          id: "antigravity",
+          name: "Antigravity",
+          statusBadge: agRunning ? "กำลังเปิดอยู่" : "ติดตั้งแล้ว",
+          isRunning: agRunning,
+          detail: apps.isEmpty ? "กำลังทำงานบนเครื่อง" : "ติดตั้ง: Antigravity \(apps)"
+        )
+      )
+    }
+
+    let hasOCApp = fm.fileExists(atPath: "/Applications/OpenCode.app")
+    let ocRunning = runningNames.contains { $0.contains("opencode") } || openCodeVersion != nil
+    if hasOCApp || ocRunning {
+      let verText = openCodeVersion.map { "v\($0)" } ?? "Server พร้อมใช้งาน"
+      tools.append(
+        ExternalToolDisplay(
+          id: "opencode-app",
+          name: "OpenCode",
+          statusBadge: ocRunning ? "กำลังทำงาน" : "ติดตั้งแล้ว",
+          isRunning: ocRunning,
+          detail: "OpenCode CLI/App (\(verText))",
+          dashboardURL: "https://opencode.ai/console",
+          dashboardLabel: "Console"
+        )
+      )
+    }
+
+    return tools
+  }
+}
+
+private final class LockedSlot<T>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: T
+
+  init(_ value: T) {
+    self.storage = value
+  }
+
+  func set(_ value: T) {
+    lock.lock()
+    storage = value
+    lock.unlock()
+  }
+
+  func get() -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+}
+
+public struct UsageLoader: Sendable {
+  public typealias ToolScanner = @Sendable (String?) -> [ExternalToolDisplay]
+  public typealias LocalModelReader = @Sendable () -> LocalOpenCodeModelState
+
+  private let cli: OpenCodeCLI
+  private let http: HTTPClient
+  private let toolScanner: ToolScanner
+  private let localModelReader: LocalModelReader
+
+  public init(
+    cli: OpenCodeCLI = OpenCodeCLI(),
+    http: HTTPClient = HTTPClient(),
+    toolScanner: @escaping ToolScanner = LocalToolInspector.scan,
+    localModelReader: @escaping LocalModelReader = LocalOpenCodeStateReader.read
+  ) {
+    self.cli = cli
+    self.http = http
+    self.toolScanner = toolScanner
+    self.localModelReader = localModelReader
+  }
+
+  public func load(
+    selectedSessionID: String? = nil,
+    now: Date = Date(),
+    timeZone: TimeZone = .current
+  ) -> UsageSnapshot {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let startOfTodayMs = Int64(calendar.startOfDay(for: now).timeIntervalSince1970 * 1000.0)
+    let tzEncoded = timeZone.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
+    let statsPath = "/api/experimental/session/stats?from=\(startOfTodayMs)&timezone=\(tzEncoded)"
+
+    let localModelState = localModelReader()
+
+    let group = DispatchGroup()
+    let queue = DispatchQueue.global(qos: .userInitiated)
+
+    let activeSlot = LockedSlot<Result<ActiveSessionsResponse, Error>?>(nil)
+    let recentSlot = LockedSlot<SessionListResponse?>(nil)
+    let modelsSlot = LockedSlot<Result<ModelsResponse, Error>?>(nil)
+    let quotaSlot = LockedSlot<ParsedQuota?>(nil)
+    let statsSlot = LockedSlot<SessionStatsResponse?>(nil)
+    let credsSlot = LockedSlot<CredentialsResponse?>(nil)
+    let infoSlot = LockedSlot<OpenCodeInfoResponse?>(nil)
+    let ollamaTagsSlot = LockedSlot<OllamaTagsResponse?>(nil)
+    let ollamaPSSlot = LockedSlot<OllamaPSResponse?>(nil)
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      activeSlot.set(Result { try cli.get("/api/session/active", as: ActiveSessionsResponse.self) })
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      recentSlot.set(try? cli.get("/api/session?limit=10", as: SessionListResponse.self))
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      modelsSlot.set(Result { try cli.get("/api/model", as: ModelsResponse.self) })
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      if let data = try? cli.getRaw("/api/experimental/usage/limits") {
+        quotaSlot.set(QuotaFormatter.parse(from: data, now: now, timeZone: timeZone))
+      }
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      statsSlot.set(try? cli.get(statsPath, as: SessionStatsResponse.self))
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      credsSlot.set(try? cli.get("/api/credential", as: CredentialsResponse.self))
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      infoSlot.set(try? cli.get("/api/info", as: OpenCodeInfoResponse.self))
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      ollamaTagsSlot.set(try? http.get("http://127.0.0.1:11434/api/tags", as: OllamaTagsResponse.self))
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      ollamaPSSlot.set(try? http.get("http://127.0.0.1:11434/api/ps", as: OllamaPSResponse.self))
+    }
+
+    group.wait()
+
+    let parsedQuota = quotaSlot.get()
+    let dailyStats = statsSlot.get()
+    let recentSessions = recentSlot.get()
+    let creds = credsSlot.get()?.data ?? []
+    let openCodeVersion = infoSlot.get()?.version
+
+    let openRouterKey = creds.first { $0.integrationID == "openrouter" && $0.active }?.value?.key
+    let hasGoogleKey = creds.contains { $0.integrationID == "google" && $0.active && ($0.value?.key?.isEmpty == false) }
+
+    let orKeySlot = LockedSlot<OpenRouterKeyData?>(nil)
+    let orCreditsSlot = LockedSlot<OpenRouterCreditsData?>(nil)
+    let phase2Group = DispatchGroup()
+
+    if let openRouterKey, !openRouterKey.isEmpty {
+      let headers = ["Authorization": "Bearer \(openRouterKey)"]
+      phase2Group.enter()
+      queue.async {
+        defer { phase2Group.leave() }
+        orKeySlot.set((try? http.get("https://openrouter.ai/api/v1/key", headers: headers, as: OpenRouterKeyResponse.self))?.data)
+      }
+      phase2Group.enter()
+      queue.async {
+        defer { phase2Group.leave() }
+        orCreditsSlot.set((try? http.get("https://openrouter.ai/api/v1/credits", headers: headers, as: OpenRouterCreditsResponse.self))?.data)
+      }
+    }
+
+    let externalTools = toolScanner(openCodeVersion)
+
+    do {
+      guard let activeResult = activeSlot.get() else {
+        throw UsageLoaderError.failed("ไม่ได้รับข้อมูล active session")
+      }
+      let active = try activeResult.get()
+
+      let targetSessionID: String?
+      if selectedSessionID == LocalOpenCodeModelState.cliSentinelID {
+        targetSessionID = nil
+      } else if let selectedSessionID {
+        targetSessionID = selectedSessionID
+      } else if let activeID = active.data.keys.sorted().first {
+        targetSessionID = activeID
+      } else if let desktopID = localModelState.desktopActiveSessionID,
+                recentSessions?.data.contains(where: { $0.id == desktopID }) == true
+      {
+        targetSessionID = desktopID
+      } else {
+        targetSessionID = recentSessions?.data.first?.id
+      }
+
+      var sessionDetail: SessionDetailResponse?
+      var context: ContextResponse?
+      var models: ModelsResponse?
+
+      if let sessionID = targetSessionID {
+        let contextSlot = LockedSlot<Result<ContextResponse, Error>?>(nil)
+        let detailSlot = LockedSlot<SessionDetailResponse?>(nil)
+
+        let alreadyInRecent = recentSessions?.data.contains { $0.id == sessionID } ?? false
+        if !alreadyInRecent {
+          phase2Group.enter()
+          queue.async {
+            defer { phase2Group.leave() }
+            detailSlot.set(try? cli.get("/api/session/\(sessionID)", as: SessionDetailResponse.self))
+          }
+        }
+
+        phase2Group.enter()
+        queue.async {
+          defer { phase2Group.leave() }
+          contextSlot.set(Result { try cli.get("/api/session/\(sessionID)/context", as: ContextResponse.self) })
+        }
+
+        phase2Group.wait()
+
+        sessionDetail = detailSlot.get()
+        if let ctxResult = contextSlot.get() {
+          context = try ctxResult.get()
+        }
+        if let modelsResult = modelsSlot.get() {
+          models = try modelsResult.get()
+        } else {
+          models = try cli.get("/api/model", as: ModelsResponse.self)
+        }
+      } else {
+        phase2Group.wait()
+        if let modelsResult = modelsSlot.get() {
+          models = try? modelsResult.get()
+        }
+      }
+
+      let providers = [
+        ProviderFormatter.openRouterCard(
+          keyData: orKeySlot.get(),
+          credits: orCreditsSlot.get(),
+          hasCredential: openRouterKey != nil,
+          now: now,
+          timeZone: timeZone
+        ),
+        ProviderFormatter.googleCard(
+          hasCredential: hasGoogleKey,
+          dailyStats: dailyStats?.data
+        ),
+        ProviderFormatter.ollamaCard(
+          tags: ollamaTagsSlot.get(),
+          ps: ollamaPSSlot.get()
+        ),
+      ]
+
+      return SnapshotBuilder.make(
+        active: active,
+        recentSessions: recentSessions,
+        selectedSessionID: selectedSessionID,
+        session: sessionDetail,
+        context: context,
+        models: models,
+        localModelState: localModelState,
+        parsedQuota: parsedQuota,
+        dailyStats: dailyStats,
+        providers: providers,
+        externalTools: externalTools,
+        fetchError: nil,
+        now: now,
+        timeZone: timeZone
+      )
+    } catch {
+      phase2Group.wait()
+      let providers = [
+        ProviderFormatter.openRouterCard(
+          keyData: orKeySlot.get(),
+          credits: orCreditsSlot.get(),
+          hasCredential: openRouterKey != nil,
+          now: now,
+          timeZone: timeZone
+        ),
+        ProviderFormatter.googleCard(
+          hasCredential: hasGoogleKey,
+          dailyStats: dailyStats?.data
+        ),
+        ProviderFormatter.ollamaCard(
+          tags: ollamaTagsSlot.get(),
+          ps: ollamaPSSlot.get()
+        ),
+      ]
+      return SnapshotBuilder.make(
+        active: nil,
+        recentSessions: recentSessions,
+        selectedSessionID: selectedSessionID,
+        session: nil,
+        context: nil,
+        models: nil,
+        localModelState: localModelState,
+        parsedQuota: parsedQuota,
+        dailyStats: dailyStats,
+        providers: providers,
+        externalTools: externalTools,
+        fetchError: String(describing: error),
+        now: now,
+        timeZone: timeZone
+      )
+    }
+  }
+}
