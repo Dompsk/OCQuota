@@ -11,6 +11,20 @@ enum PopoverTab: String, CaseIterable, Identifiable {
   var id: String { rawValue }
 }
 
+enum PopoverGlassTheme: String, CaseIterable, Identifiable {
+  case blackGlass = "blackGlass"
+  case frostedGlass = "frostedGlass"
+
+  var id: String { rawValue }
+
+  var label: String {
+    switch self {
+    case .blackGlass: return "ดำกระจก (Black Glass)"
+    case .frostedGlass: return "กระจกฝ้า (Frosted)"
+    }
+  }
+}
+
 enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
   case full = "full"
   case compact = "compact"
@@ -154,6 +168,24 @@ struct QuotaPopoverView: View {
     VStack(alignment: .leading, spacing: 10) {
       // Section 1: Menu Bar & Popover
       settingsCard(title: "แถบเมนู & หน้าต่าง", icon: "menubar.rectangle") {
+        HStack {
+          Text("ธีมกระจก")
+            .font(.caption)
+          Spacer()
+          Picker("", selection: $store.popoverTheme) {
+            ForEach(PopoverGlassTheme.allCases) { t in
+              Text(t.label).tag(t)
+            }
+          }
+          .labelsHidden()
+          .pickerStyle(.menu)
+          .controlSize(.small)
+          .frame(maxWidth: 185)
+          .onChange(of: store.popoverTheme) { _, newValue in
+            store.setPopoverTheme(newValue)
+          }
+        }
+
         HStack {
           Text("รูปแบบแถบเมนู")
             .font(.caption)
@@ -378,7 +410,7 @@ struct QuotaPopoverView: View {
 
           Spacer()
 
-          Text("v2.6 · Glass")
+          Text("v2.7 · Black Glass")
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
@@ -1342,25 +1374,31 @@ struct QuotaPopoverView: View {
   }
 
   private var glassPillBackground: some View {
-    Capsule()
+    let isBlack = store.popoverTheme == .blackGlass
+    return Capsule()
       .fill(
         LinearGradient(
-          colors: [Color.white.opacity(0.14), Color.white.opacity(0.06)],
+          colors: isBlack
+            ? [Color.white.opacity(0.09), Color.white.opacity(0.04)]
+            : [Color.white.opacity(0.14), Color.white.opacity(0.06)],
           startPoint: .top,
           endPoint: .bottom
         )
       )
       .overlay(
         Capsule()
-          .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.75)
+          .strokeBorder(Color.white.opacity(isBlack ? 0.12 : 0.20), lineWidth: 0.75)
       )
   }
 
   private func glassSurfaceBackground(cornerRadius: CGFloat = 14) -> some View {
-    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    let isBlack = store.popoverTheme == .blackGlass
+    return RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
       .fill(
         LinearGradient(
-          colors: [Color.white.opacity(0.10), Color.white.opacity(0.04)],
+          colors: isBlack
+            ? [Color.white.opacity(0.06), Color.white.opacity(0.025)]
+            : [Color.white.opacity(0.10), Color.white.opacity(0.04)],
           startPoint: .topLeading,
           endPoint: .bottomTrailing
         )
@@ -1369,11 +1407,13 @@ struct QuotaPopoverView: View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
           .strokeBorder(
             LinearGradient(
-              colors: [Color.white.opacity(0.24), Color.white.opacity(0.06)],
+              colors: isBlack
+                ? [Color.white.opacity(0.13), Color.white.opacity(0.04)]
+                : [Color.white.opacity(0.24), Color.white.opacity(0.06)],
               startPoint: .topLeading,
               endPoint: .bottomTrailing
             ),
-            lineWidth: 0.8
+            lineWidth: 0.75
           )
       )
   }
@@ -1485,6 +1525,7 @@ final class UsageStore: ObservableObject {
   @Published var menuDropdownPinned: Bool = false
   @Published var menuDropdownCompact: Bool
   @Published var menuHoverToOpen: Bool
+  @Published var popoverTheme: PopoverGlassTheme
   @Published var showSettings: Bool = false
   @Published var refreshIntervalSeconds: Int
   @Published var lowContextThresholdPercent: Int
@@ -1517,6 +1558,7 @@ final class UsageStore: ObservableObject {
   private let opacityKey = "OCQuota.widgetOpacity"
   private let menuDropdownCompactKey = "OCQuota.menuDropdownCompact"
   private let menuHoverKey = "OCQuota.menuHoverToOpen"
+  private let popoverThemeKey = "OCQuota.popoverTheme"
   private let refreshIntervalKey = "OCQuota.refreshIntervalSeconds"
   private let lowCtxThresholdKey = "OCQuota.lowContextThresholdPercent"
   private let menuModeKey = "OCQuota.menuBarDisplayMode"
@@ -1587,6 +1629,7 @@ final class UsageStore: ObservableObject {
     self.widgetOpacity = max(0.5, min(1.0, savedOpacity))
     self.menuDropdownCompact = defaults.bool(forKey: menuDropdownCompactKey)
     self.menuHoverToOpen = savedMenuHover
+    self.popoverTheme = defaults.string(forKey: popoverThemeKey).flatMap(PopoverGlassTheme.init(rawValue:)) ?? .blackGlass
     self.refreshIntervalSeconds = [10, 20, 60].contains(savedRefreshInterval) ? savedRefreshInterval : 20
     self.lowContextThresholdPercent = [10, 15, 20, 30].contains(savedLowCtxThreshold) ? savedLowCtxThreshold : 15
     self.menuBarDisplayMode = savedMenuMode
@@ -1816,6 +1859,11 @@ final class UsageStore: ObservableObject {
   func setMenuHoverToOpen(_ enabled: Bool) {
     menuHoverToOpen = enabled
     UserDefaults.standard.set(enabled, forKey: menuHoverKey)
+  }
+
+  func setPopoverTheme(_ theme: PopoverGlassTheme) {
+    popoverTheme = theme
+    UserDefaults.standard.set(theme.rawValue, forKey: popoverThemeKey)
   }
 
   func setRefreshInterval(_ seconds: Int) {

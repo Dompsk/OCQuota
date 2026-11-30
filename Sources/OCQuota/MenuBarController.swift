@@ -312,44 +312,75 @@ struct MenuBarDropdownWrapperView: View {
   var body: some View {
     let cornerRadius: CGFloat = 22
     let cardWidth: CGFloat = (store.menuDropdownCompact && !store.showSettings) ? 356 : 388
+    let isBlackGlass = store.popoverTheme == .blackGlass
 
     VStack(spacing: 0) {
       ZStack {
-        // 1. Deep translucent frosted glass blur
+        // 1. Frosted blur layer
         GlassBackground(material: .hudWindow)
 
-        // 2. Subtle dark tint for crisp text legibility on bright wallpapers
-        Color.black.opacity(0.18)
+        // 2. Deep Obsidian Smoked Black Glass tint (or lighter frosted glass)
+        if isBlackGlass {
+          LinearGradient(
+            colors: [
+              Color.black.opacity(0.88),
+              Color(red: 0.02, green: 0.02, blue: 0.03).opacity(0.92),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+          )
           .allowsHitTesting(false)
 
-        // 3. Ambient status glow (top-left) + cool indigo counter-aura (bottom-right)
-        RadialGradient(
-          colors: [auraColor.opacity(0.20), Color.clear],
-          center: .topLeading,
-          startRadius: 10,
-          endRadius: 260
-        )
-        .allowsHitTesting(false)
+          // Very subtle top specular glass glint
+          LinearGradient(
+            colors: [
+              Color.white.opacity(0.08),
+              Color.clear,
+            ],
+            startPoint: .top,
+            endPoint: UnitPoint(x: 0.5, y: 0.22)
+          )
+          .allowsHitTesting(false)
 
-        RadialGradient(
-          colors: [Color.indigo.opacity(0.16), Color.clear],
-          center: .bottomTrailing,
-          startRadius: 10,
-          endRadius: 240
-        )
-        .allowsHitTesting(false)
+          // Whisper of status aura in corner
+          RadialGradient(
+            colors: [auraColor.opacity(0.10), Color.clear],
+            center: .topLeading,
+            startRadius: 6,
+            endRadius: 200
+          )
+          .allowsHitTesting(false)
+        } else {
+          Color.black.opacity(0.18)
+            .allowsHitTesting(false)
 
-        // 4. Liquid Glass specular top-edge sheen
-        LinearGradient(
-          colors: [
-            Color.white.opacity(0.16),
-            Color.white.opacity(0.03),
-            Color.clear,
-          ],
-          startPoint: .top,
-          endPoint: UnitPoint(x: 0.5, y: 0.28)
-        )
-        .allowsHitTesting(false)
+          RadialGradient(
+            colors: [auraColor.opacity(0.20), Color.clear],
+            center: .topLeading,
+            startRadius: 10,
+            endRadius: 260
+          )
+          .allowsHitTesting(false)
+
+          RadialGradient(
+            colors: [Color.indigo.opacity(0.16), Color.clear],
+            center: .bottomTrailing,
+            startRadius: 10,
+            endRadius: 240
+          )
+          .allowsHitTesting(false)
+
+          LinearGradient(
+            colors: [
+              Color.white.opacity(0.16),
+              Color.white.opacity(0.03),
+              Color.clear,
+            ],
+            startPoint: .top,
+            endPoint: UnitPoint(x: 0.5, y: 0.28)
+          )
+          .allowsHitTesting(false)
+        }
 
         QuotaPopoverView(store: store)
       }
@@ -360,25 +391,32 @@ struct MenuBarDropdownWrapperView: View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
           .strokeBorder(
             LinearGradient(
-              colors: [
-                Color.white.opacity(0.46),
-                Color.white.opacity(0.14),
-                auraColor.opacity(0.20),
-                Color.white.opacity(0.22),
-              ],
+              colors: isBlackGlass
+                ? [
+                    Color.white.opacity(0.22),
+                    Color.white.opacity(0.08),
+                    Color.white.opacity(0.05),
+                  ]
+                : [
+                    Color.white.opacity(0.46),
+                    Color.white.opacity(0.14),
+                    auraColor.opacity(0.20),
+                    Color.white.opacity(0.22),
+                  ],
               startPoint: .topLeading,
               endPoint: .bottomTrailing
             ),
-            lineWidth: 1.1
+            lineWidth: isBlackGlass ? 0.9 : 1.1
           )
       )
-      .shadow(color: Color.black.opacity(0.48), radius: 22, x: 0, y: 12)
+      .shadow(color: Color.black.opacity(isBlackGlass ? 0.68 : 0.48), radius: 22, x: 0, y: 12)
       .scaleEffect(x: shown ? 1.0 : 0.88, y: shown ? 1.0 : 0.76, anchor: .top)
       .offset(y: shown ? 6 : -14)
       .opacity(shown ? 1.0 : 0.0)
       .animation(.spring(response: 0.34, dampingFraction: 0.72), value: shown)
       .animation(.spring(response: 0.32, dampingFraction: 0.76), value: store.menuDropdownCompact)
       .animation(.spring(response: 0.30, dampingFraction: 0.78), value: store.showSettings)
+      .preferredColorScheme(.dark)
 
       Spacer(minLength: 0)
     }
