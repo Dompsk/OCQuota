@@ -213,11 +213,13 @@ public enum LocalOpenCodeStateReader {
       cliUpdatedAt = (try? fm.attributesOfItem(atPath: cliModelPath))?[.modificationDate] as? Date
     }
 
-    // 2. Read OpenCode Desktop active tab & live per-session draft models from drafts.sqlite
+    // 2. Read OpenCode Desktop active tab & live per-session / draft models from drafts.sqlite
     let draftsPath = "\(home)/Library/Application Support/ai.opencode.desktop/drafts.sqlite"
     let draftsWalPath = "\(draftsPath)-wal"
     var desktopModels: [String: SessionModel] = [:]
     var desktopActiveSessionID: String?
+    var desktopActiveDraftID: String?
+    var desktopDraftModel: SessionModel?
     var desktopUpdatedAt: Date?
 
     let dbMtime = (try? fm.attributesOfItem(atPath: draftsPath))?[.modificationDate] as? Date
@@ -273,19 +275,49 @@ public enum LocalOpenCodeStateReader {
           }
         }
 
-        // 2c. Read active tab from state table (tabs.recent)
+        // 2c. Read active tab from state table (tabs.recent — can be /session/<id> OR draft:<uuid>)
         var tabStmt: OpaquePointer?
         if sqlite3_prepare_v2(db, "SELECT value FROM state WHERE key = 'tabs.recent' ORDER BY updated_at DESC LIMIT 1;", -1, &tabStmt, nil) == SQLITE_OK {
           defer { sqlite3_finalize(tabStmt) }
           if sqlite3_step(tabStmt) == SQLITE_ROW, let vPtr = sqlite3_column_text(tabStmt, 0) {
             let val = String(cString: vPtr)
             if let parsed = try? JSONDecoder().decode(TabsRecentState.self, from: Data(val.utf8)),
-               let tabKey = parsed.key,
-               let range = tabKey.range(of: "/session/")
+               let tabKey = parsed.key
             {
-              let candidate = String(tabKey[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-              if !candidate.isEmpty {
-                desktopActiveSessionID = candidate
+              if let range = tabKey.range(of: "/session/") {
+                let candidate = String(tabKey[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty {
+                  desktopActiveSessionID = candidate
+                }
+              } else if tabKey.hasPrefix("draft:") {
+                let candidate = String(tabKey.dropFirst("draft:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty {
+                  desktopActiveDraftID = candidate
+                }
+              }
+            }
+          }
+        }
+
+        // 2d. If active tab is a new draft tab, read its model from document table (`opencode.draft.<prefix>%:draft:prompt`)
+        if let draftID = desktopActiveDraftID {
+          let prefix = String(draftID.prefix(12))
+          var draftStmt: OpaquePointer?
+          if sqlite3_prepare_v2(
+            db,
+            "SELECT value FROM document WHERE key LIKE 'opencode.draft.' || ? || '%:draft:prompt' LIMIT 1;",
+            -1,
+            &draftStmt,
+            nil
+          ) == SQLITE_OK {
+            defer { sqlite3_finalize(draftStmt) }
+            sqlite3_bind_text(draftStmt, 1, (prefix as NSString).utf8String, -1, nil)
+            if sqlite3_step(draftStmt) == SQLITE_ROW, let vPtr = sqlite3_column_text(draftStmt, 0) {
+              let val = String(cString: vPtr)
+              if let parsed = try? JSONDecoder().decode(DraftPromptDoc.self, from: Data(val.utf8)),
+                 let model = parsed.model
+              {
+                desktopDraftModel = SessionModel(id: model.modelID, providerID: model.providerID)
               }
             }
           }
@@ -295,6 +327,8 @@ public enum LocalOpenCodeStateReader {
 
     return LocalOpenCodeModelState(
       desktopActiveSessionID: desktopActiveSessionID,
+      desktopActiveDraftID: desktopActiveDraftID,
+      desktopDraftModel: desktopDraftModel,
       desktopSessionModels: desktopModels,
       desktopUpdatedAt: desktopUpdatedAt,
       cliRecentModel: cliModel,
@@ -645,7 +679,9 @@ public struct UsageLoader: Sendable {
       let active = try activeResult.get()
 
       let targetSessionID: String?
-      if selectedSessionID == LocalOpenCodeModelState.cliSentinelID {
+      if selectedSessionID == LocalOpenCodeModelState.cliSentinelID
+          || selectedSessionID == LocalOpenCodeModelState.draftSentinelID
+      {
         targetSessionID = nil
       } else if let selectedSessionID {
         targetSessionID = selectedSessionID
@@ -655,6 +691,8 @@ public struct UsageLoader: Sendable {
                 recentSessions?.data.contains(where: { $0.id == desktopID }) == true
       {
         targetSessionID = desktopID
+      } else if localModelState.desktopDraftModel != nil {
+        targetSessionID = nil
       } else {
         targetSessionID = recentSessions?.data.first?.id
       }

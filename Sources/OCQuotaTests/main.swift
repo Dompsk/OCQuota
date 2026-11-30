@@ -288,6 +288,27 @@ expect("CLI selection shows CLI label", cliSnap.sessionName, "OpenCode CLI (พ�
 expect("CLI selection shows CLI model", cliSnap.modelName, "big-pickle")
 expect("CLI selection shows full context limit", cliSnap.remaining, 200_000)
 
+// Test Desktop new draft tab (user opened a fresh tab and picked Big Pickle before sending a message)
+let draftTabLoader = UsageLoader(
+  cli: mockCLI,
+  http: mockHTTP,
+  toolScanner: mockTools,
+  localModelReader: {
+    LocalOpenCodeModelState(
+      desktopActiveSessionID: nil,
+      desktopActiveDraftID: "69beceeb-1676-482c-ae23-a74ea1c18e48",
+      desktopDraftModel: SessionModel(id: "big-pickle", providerID: "opencode"),
+      desktopUpdatedAt: fixedNow,
+      cliRecentModel: SessionModel(id: "hy4-flash-free", providerID: "opencode"),
+      cliUpdatedAt: fixedNow.addingTimeInterval(-600)
+    )
+  }
+)
+let draftSnap = draftTabLoader.load(selectedSessionID: nil, now: fixedNow, timeZone: bkk)
+expect("draft tab shows Draft label", draftSnap.sessionName, "แท็บใหม่ (Draft)")
+expect("draft tab uses selected Big Pickle model", draftSnap.modelName, "big-pickle")
+expect("draft tab shows 100% remaining of 200k", draftSnap.title, "OC 200k · 100%")
+
 let failingLoader = UsageLoader(
   cli: OpenCodeCLI { _ in throw UsageLoaderError.failed("service down") },
   http: mockHTTP,

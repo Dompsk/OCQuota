@@ -665,8 +665,11 @@ public struct UsageSnapshot: Sendable {
 
 public struct LocalOpenCodeModelState: Equatable, Sendable {
   public static let cliSentinelID = "__cli_current__"
+  public static let draftSentinelID = "__desktop_draft__"
 
   public let desktopActiveSessionID: String?
+  public let desktopActiveDraftID: String?
+  public let desktopDraftModel: SessionModel?
   public let desktopSessionModels: [String: SessionModel]
   public let desktopUpdatedAt: Date?
   public let cliRecentModel: SessionModel?
@@ -674,12 +677,16 @@ public struct LocalOpenCodeModelState: Equatable, Sendable {
 
   public init(
     desktopActiveSessionID: String? = nil,
+    desktopActiveDraftID: String? = nil,
+    desktopDraftModel: SessionModel? = nil,
     desktopSessionModels: [String: SessionModel] = [:],
     desktopUpdatedAt: Date? = nil,
     cliRecentModel: SessionModel? = nil,
     cliUpdatedAt: Date? = nil
   ) {
     self.desktopActiveSessionID = desktopActiveSessionID
+    self.desktopActiveDraftID = desktopActiveDraftID
+    self.desktopDraftModel = desktopDraftModel
     self.desktopSessionModels = desktopSessionModels
     self.desktopUpdatedAt = desktopUpdatedAt
     self.cliRecentModel = cliRecentModel
@@ -798,8 +805,57 @@ public enum SnapshotBuilder {
       }
     }
 
+    // Check if showing OpenCode Desktop's active new draft tab (before sending first message)
+    let shouldShowDesktopDraftAuto: Bool = {
+      guard selectedSessionID == nil,
+            autoActiveID == nil,
+            localModelState.desktopActiveSessionID == nil,
+            localModelState.desktopDraftModel != nil,
+            !shouldShowCLIAuto
+      else { return false }
+      return true
+    }()
+
+    if selectedSessionID == LocalOpenCodeModelState.draftSentinelID || shouldShowDesktopDraftAuto,
+       let draftModel = localModelState.desktopDraftModel
+    {
+      let displayName = ContextMath.modelDisplayName(in: models, modelID: draftModel.id, providerID: draftModel.providerID)
+      let providerName = draftModel.providerID ?? ""
+      if let models, let limit = ContextMath.contextLimit(in: models, modelID: draftModel.id, providerID: draftModel.providerID) {
+        let zero = TokenUsage(input: 0, output: 0, reasoning: 0, cache: CacheUsage(read: 0, write: 0))
+        return UsageSnapshot(
+          title: "OC \(ContextMath.menuTitle(limit)) · 100%",
+          detail: "เหลือ \(ContextMath.grouped(limit)) / \(ContextMath.grouped(limit)) tokens (100%)",
+          sessionID: LocalOpenCodeModelState.draftSentinelID,
+          sessionName: "แท็บใหม่ (Draft)",
+          sessionStatus: .recent,
+          modelName: displayName,
+          providerName: providerName,
+          used: 0,
+          remaining: limit,
+          limit: limit,
+          remainingPercent: 100,
+          lastTokens: zero,
+          sessionTotalTokens: nil,
+          level: .normal,
+          availableSessions: choices,
+          quotaMeters: resolvedQuotaMeters,
+          quotaSummary: resolvedQuotaSummary,
+          consoleURL: resolvedConsoleURL,
+          dailyUsage: dailyDisplay,
+          providers: providers,
+          externalTools: externalTools,
+          antigravityActivity: antigravityActivity,
+          updatedAt: now
+        )
+      }
+    }
+
     let chosenID: String?
-    if let selectedSessionID, selectedSessionID != LocalOpenCodeModelState.cliSentinelID {
+    if let selectedSessionID,
+       selectedSessionID != LocalOpenCodeModelState.cliSentinelID,
+       selectedSessionID != LocalOpenCodeModelState.draftSentinelID
+    {
       chosenID = selectedSessionID
     } else if let autoActiveID {
       chosenID = autoActiveID
@@ -913,6 +969,20 @@ public enum SnapshotBuilder {
     models: ModelsResponse?
   ) -> [SessionChoice] {
     var list: [SessionChoice] = []
+
+    if let draftModel = localModelState.desktopDraftModel {
+      let display = ContextMath.modelDisplayName(in: models, modelID: draftModel.id, providerID: draftModel.providerID)
+      list.append(
+        SessionChoice(
+          id: LocalOpenCodeModelState.draftSentinelID,
+          title: "แท็บใหม่ OpenCode (Draft)",
+          modelID: display,
+          providerID: draftModel.providerID ?? "",
+          isActive: false,
+          totalTokens: 0
+        )
+      )
+    }
 
     if let cliModel = localModelState.cliRecentModel {
       let display = ContextMath.modelDisplayName(in: models, modelID: cliModel.id, providerID: cliModel.providerID)
