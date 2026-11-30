@@ -9,8 +9,8 @@ Native macOS menu bar app & Desktop Widget for monitoring **OpenCode** context t
 - **3-Tab Menu Bar Popover**:
   - **OpenCode**: Session switcher (Auto / CLI Current / recent sessions), remaining & used context tokens, token breakdown (`In / Cache / Out / Reason`), OpenCode Go & Console quota meters with `resetsAt` countdowns, and today's usage per model with midnight reset countdown.
   - **Providers**: Live **OpenRouter** free daily request quota + UTC reset countdown & credit balance, **Google Gemini API** status & OpenCode daily usage, and **Ollama (Local)** server/model status.
-  - **AI อื่นๆ**: Local status & quick usage links for installed Mac AI tools (**Gemini CLI**, **Claude**, **Antigravity**, **OpenCode**).
-  - **Consoles ▾ Menu**: Quick links to OpenCode Console, OpenRouter Credits, Google AI Studio Usage, Claude Usage, and Gemini Web.
+  - **AI อื่นๆ**: Interactive **Antigravity 5-hour rolling reset tracker** (auto-estimates from local session activity or manual 5h / clock time picker + macOS reset notification + model & remaining % notes), plus status & quick links for **Gemini CLI**, **Claude**, and **OpenCode**.
+  - **Consoles ▾ & Restart**: Quick links to OpenCode Console, OpenRouter Credits, Google AI Studio Usage, Claude Usage, Gemini Web, widget theme controls, and 1-click **Restart** (`⌘⇧R`).
 - **Desktop Widget (3 Selectable Styles)**:
   - **Classic**: Minimal translucent frosted-glass card with horizontal progress bar.
   - **Glass Ring**: Apple Glass / visionOS style with glowing circular progress ring and dual glass metric tiles.

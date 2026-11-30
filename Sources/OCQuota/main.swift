@@ -480,13 +480,16 @@ struct QuotaPopoverView: View {
 
   private var otherToolsTabContent: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if snap.externalTools.isEmpty {
+      antigravityTrackerCard
+
+      let remainingTools = snap.externalTools.filter { $0.id != "antigravity" }
+      if remainingTools.isEmpty && !snap.antigravityActivity.isInstalled && !snap.antigravityActivity.isRunning {
         Text("ไม่พบแอป AI อื่นที่ติดตั้งในเครื่อง")
           .font(.caption)
           .foregroundStyle(.secondary)
           .padding(10)
       } else {
-        ForEach(snap.externalTools) { tool in
+        ForEach(remainingTools) { tool in
           VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center) {
               Text(tool.name)
@@ -517,6 +520,166 @@ struct QuotaPopoverView: View {
         }
       }
     }
+  }
+
+  private var antigravityTrackerCard: some View {
+    let ag = snap.antigravityActivity
+    let status = store.agStatus
+    let accent: Color = status.isResetDue ? .green : (status.resetAt != nil ? .indigo : .secondary)
+
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .center) {
+        Text("Antigravity")
+          .font(.subheadline.weight(.semibold))
+        smallBadge(ag.isRunning ? "กำลังเปิดอยู่" : (ag.isInstalled ? "ติดตั้งแล้ว" : "ไม่พบแอป"), active: ag.isRunning)
+        Spacer()
+        if ag.isInstalled {
+          Button("เปิดแอป ↗") {
+            store.openAntigravityApp()
+          }
+          .buttonStyle(.link)
+          .font(.caption2)
+        }
+      }
+
+      // Model & Remaining % row
+      HStack(spacing: 8) {
+        Menu {
+          ForEach(UsageStore.antigravityModelOptions, id: \.self) { model in
+            Button {
+              store.setAntigravityModel(model)
+            } label: {
+              if store.agSelectedModel == model {
+                Label(model, systemImage: "checkmark")
+              } else {
+                Text(model)
+              }
+            }
+          }
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "sparkles")
+              .font(.caption2)
+              .foregroundStyle(.indigo)
+            Text(store.agSelectedModel)
+              .font(.caption2.weight(.medium))
+              .lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+              .font(.system(size: 8))
+              .foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .background(Color.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .menuStyle(.borderlessButton)
+
+        Spacer()
+
+        Menu {
+          Button("ยังไม่ระบุ (—)") { store.setAntigravityManualPercent(nil) }
+          Divider()
+          ForEach([100, 75, 50, 25, 10, 0], id: \.self) { pct in
+            Button("เหลือ \(pct)%") { store.setAntigravityManualPercent(pct) }
+          }
+        } label: {
+          HStack(spacing: 3) {
+            Text(store.agManualRemainingPercent.map { "เหลือ \($0)%" } ?? "ระบุ % เหลือ")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(
+                store.agManualRemainingPercent.map { quotaColor(remainingPercent: $0, limited: $0 == 0) } ?? .secondary
+              )
+              .monospacedDigit()
+            Image(systemName: "chevron.down")
+              .font(.system(size: 8))
+              .foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .menuStyle(.borderlessButton)
+      }
+
+      // Reset countdown section
+      VStack(alignment: .leading, spacing: 5) {
+        HStack {
+          Text(status.source.label)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+          Spacer()
+          if ag.sessionsInWindow > 0 {
+            Text("\(ag.sessionsInWindow) แชทใน 5 ชม.")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
+          }
+        }
+
+        HStack(spacing: 5) {
+          Image(systemName: status.isResetDue ? "checkmark.circle.fill" : "clock.arrow.circlepath")
+            .font(.caption)
+            .foregroundStyle(accent)
+          Text(status.resetText)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(status.isResetDue ? .green : .primary)
+            .monospacedDigit()
+            .fixedSize(horizontal: false, vertical: true)
+        }
+
+        if status.resetAt != nil {
+          progressBar(ratio: status.windowProgress, tint: accent)
+        }
+      }
+
+      // Quick controls: Start 5h / Exact time picker / Auto
+      HStack(spacing: 6) {
+        Button("เริ่ม 5 ชม.") {
+          store.startAntigravity5hWindow()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+
+        DatePicker("", selection: $store.agPickerDate, displayedComponents: [.hourAndMinute])
+          .labelsHidden()
+          .datePickerStyle(.compact)
+          .controlSize(.mini)
+          .frame(width: 68)
+
+        Button("ตั้งเวลา") {
+          store.applyAntigravityPickerTime()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+
+        if store.agManualResetAt != nil {
+          Button("ออโต้") {
+            store.resetAntigravityToAuto()
+          }
+          .buttonStyle(.plain)
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+        }
+      }
+
+      Toggle(isOn: $store.agNotifyOnReset) {
+        Text("แจ้งเตือนเมื่อถึงเวลารีเซ็ต")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+      .toggleStyle(.checkbox)
+      .controlSize(.mini)
+      .onChange(of: store.agNotifyOnReset) { _, newValue in
+        store.persistAntigravityNotify(newValue)
+      }
+    }
+    .padding(10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+    .overlay(
+      RoundedRectangle(cornerRadius: 9)
+        .strokeBorder(Color.indigo.opacity(0.22), lineWidth: 0.8)
+    )
   }
 
   // MARK: - Footer
@@ -570,6 +733,10 @@ struct QuotaPopoverView: View {
         Button(store.widgetCompact ? "ขยายขนาดวิดเจ็ต" : "ย่อขนาดวิดเจ็ต") {
           store.toggleWidgetCompact()
         }
+        Divider()
+        Button("รีสตาร์ทแอป OCQuota") {
+          store.restartApp()
+        }
       } label: {
         Label("Consoles", systemImage: "safari")
       }
@@ -577,6 +744,15 @@ struct QuotaPopoverView: View {
       .controlSize(.small)
 
       Spacer()
+
+      Button("Restart") {
+        store.restartApp()
+      }
+      .buttonStyle(.plain)
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .help("รีสตาร์ทแอป OCQuota ใหม่")
+      .keyboardShortcut("r", modifiers: [.command, .shift])
 
       Button("Quit") {
         NSApplication.shared.terminate(nil)
@@ -662,6 +838,14 @@ struct QuotaPopoverView: View {
 
 @MainActor
 final class UsageStore: ObservableObject {
+  static let antigravityModelOptions = [
+    "Gemini 4 Neon",
+    "Gemini 4 Pro",
+    "Gemini 4 Flash",
+    "Claude Sonnet",
+    "Claude Opus",
+  ]
+
   @Published private(set) var snapshot: UsageSnapshot
   @Published private(set) var isRefreshing: Bool = false
   @Published private(set) var selectedSessionID: String? = nil
@@ -670,6 +854,14 @@ final class UsageStore: ObservableObject {
   @Published var widgetAlwaysOnTop: Bool
   @Published var widgetCompact: Bool
   @Published var widgetTheme: WidgetTheme
+
+  // Antigravity tracker state
+  @Published var agSelectedModel: String
+  @Published private(set) var agManualResetAt: Date?
+  @Published var agPickerDate: Date
+  @Published var agManualRemainingPercent: Int?
+  @Published var agNotifyOnReset: Bool
+  @Published private(set) var agStatus: AntigravityStatusSummary
 
   private let loader = UsageLoader()
   private var refreshGeneration = 0
@@ -680,6 +872,11 @@ final class UsageStore: ObservableObject {
   private let onTopKey = "OCQuota.widgetAlwaysOnTop"
   private let compactKey = "OCQuota.widgetCompact"
   private let themeKey = "OCQuota.widgetTheme"
+  private let agModelKey = "OCQuota.agSelectedModel"
+  private let agResetKey = "OCQuota.agManualResetAt"
+  private let agPercentKey = "OCQuota.agManualRemainingPercent"
+  private let agNotifyKey = "OCQuota.agNotifyOnReset"
+  private let agNotifiedResetKey = "OCQuota.agLastNotifiedResetAt"
 
   init() {
     let defaults = UserDefaults.standard
@@ -688,12 +885,24 @@ final class UsageStore: ObservableObject {
     let savedCompact = defaults.bool(forKey: compactKey)
     let savedTheme = defaults.string(forKey: themeKey).flatMap(WidgetTheme.init(rawValue:)) ?? .glassRing
 
+    let savedAGModel = defaults.string(forKey: agModelKey) ?? "Gemini 4 Neon"
+    let savedAGResetTs = defaults.double(forKey: agResetKey)
+    let savedAGReset: Date? = savedAGResetTs > 0 ? Date(timeIntervalSince1970: savedAGResetTs) : nil
+    let savedAGPct: Int? = defaults.object(forKey: agPercentKey) != nil ? defaults.integer(forKey: agPercentKey) : nil
+    let savedAGNotify = defaults.object(forKey: agNotifyKey) != nil ? defaults.bool(forKey: agNotifyKey) : true
+
     self.widgetVisible = savedVisible
     self.widgetAlwaysOnTop = savedOnTop
     self.widgetCompact = savedCompact
     self.widgetTheme = savedTheme
 
-    snapshot = UsageSnapshot(
+    self.agSelectedModel = savedAGModel
+    self.agManualResetAt = savedAGReset
+    self.agPickerDate = savedAGReset ?? Date().addingTimeInterval(AntigravityTracker.rollingWindowSeconds)
+    self.agManualRemainingPercent = savedAGPct
+    self.agNotifyOnReset = savedAGNotify
+
+    let initialSnap = UsageSnapshot(
       title: "OC …",
       detail: "กำลังโหลด…",
       sessionName: "",
@@ -703,6 +912,11 @@ final class UsageStore: ObservableObject {
       limit: 0,
       level: .normal,
       quotaSummary: nil
+    )
+    self.snapshot = initialSnap
+    self.agStatus = AntigravityTracker.evaluate(
+      activity: initialSnap.antigravityActivity,
+      manualResetAt: savedAGReset
     )
 
     let controller = WidgetWindowController(store: self)
@@ -714,12 +928,13 @@ final class UsageStore: ObservableObject {
 
     refresh()
     // Poll local OpenCode Desktop/CLI model files every 2 seconds for near-instant model switch updates,
-    // and perform full background refresh every 20 seconds.
+    // tick the Antigravity reset countdown, and perform full background refresh every 20 seconds.
     Task { [weak self] in
       var tick = 0
       while let self {
         try? await Task.sleep(for: .seconds(2))
         tick += 1
+        self.evaluateAntigravityStatus()
         let fp = LocalOpenCodeStateReader.stateFingerprint()
         if fp != self.lastStateFingerprint {
           self.lastStateFingerprint = fp
@@ -730,6 +945,114 @@ final class UsageStore: ObservableObject {
           self.refresh()
         }
       }
+    }
+  }
+
+  func startAntigravity5hWindow() {
+    let target = Date().addingTimeInterval(AntigravityTracker.rollingWindowSeconds)
+    agManualResetAt = target
+    agPickerDate = target
+    UserDefaults.standard.set(target.timeIntervalSince1970, forKey: agResetKey)
+    evaluateAntigravityStatus()
+    widgetController?.applySettings()
+  }
+
+  func applyAntigravityPickerTime() {
+    let cal = Calendar.current
+    let comps = cal.dateComponents([.hour, .minute], from: agPickerDate)
+    let target = AntigravityTracker.nextOccurrence(
+      hour: comps.hour ?? 0,
+      minute: comps.minute ?? 0,
+      from: Date()
+    )
+    agManualResetAt = target
+    agPickerDate = target
+    UserDefaults.standard.set(target.timeIntervalSince1970, forKey: agResetKey)
+    evaluateAntigravityStatus()
+    widgetController?.applySettings()
+  }
+
+  func resetAntigravityToAuto() {
+    agManualResetAt = nil
+    UserDefaults.standard.removeObject(forKey: agResetKey)
+    evaluateAntigravityStatus()
+    widgetController?.applySettings()
+  }
+
+  func setAntigravityModel(_ model: String) {
+    agSelectedModel = model
+    UserDefaults.standard.set(model, forKey: agModelKey)
+    widgetController?.applySettings()
+  }
+
+  func setAntigravityManualPercent(_ pct: Int?) {
+    agManualRemainingPercent = pct
+    if let pct {
+      UserDefaults.standard.set(pct, forKey: agPercentKey)
+    } else {
+      UserDefaults.standard.removeObject(forKey: agPercentKey)
+    }
+    widgetController?.applySettings()
+  }
+
+  func persistAntigravityNotify(_ enabled: Bool) {
+    UserDefaults.standard.set(enabled, forKey: agNotifyKey)
+  }
+
+  func openAntigravityApp() {
+    let url = URL(fileURLWithPath: "/Applications/Antigravity.app")
+    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+  }
+
+  func restartApp() {
+    let bundlePath = Bundle.main.bundleURL.path
+    let isAppBundle = bundlePath.hasSuffix(".app")
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    if isAppBundle {
+      process.arguments = ["-c", "sleep 0.4; open \"$1\"", "_", bundlePath]
+    } else if let exePath = Bundle.main.executablePath {
+      process.arguments = ["-c", "sleep 0.4; \"$1\" &", "_", exePath]
+    } else {
+      return
+    }
+    try? process.run()
+    NSApplication.shared.terminate(nil)
+  }
+
+  private func evaluateAntigravityStatus() {
+    let evaluated = AntigravityTracker.evaluate(
+      activity: snapshot.antigravityActivity,
+      manualResetAt: agManualResetAt,
+      now: Date()
+    )
+    agStatus = evaluated
+
+    if agNotifyOnReset, evaluated.isResetDue, let resetAt = evaluated.resetAt {
+      let ts = Int64(resetAt.timeIntervalSince1970)
+      let lastNotified = Int64(UserDefaults.standard.double(forKey: agNotifiedResetKey))
+      if ts != lastNotified {
+        UserDefaults.standard.set(Double(ts), forKey: agNotifiedResetKey)
+        if agManualRemainingPercent != nil {
+          setAntigravityManualPercent(100)
+        }
+        sendMacNotification(
+          title: "OCQuota · Antigravity",
+          body: "ครบเวลารีเซ็ตโควต้า (\(agSelectedModel)) แล้ว พร้อมใช้งานต่อครับ"
+        )
+      }
+    }
+  }
+
+  private func sendMacNotification(title: String, body: String) {
+    let safeTitle = title.replacingOccurrences(of: "\"", with: "\\\"")
+    let safeBody = body.replacingOccurrences(of: "\"", with: "\\\"")
+    let script = "display notification \"\(safeBody)\" with title \"\(safeTitle)\" sound name \"Glass\""
+    DispatchQueue.global(qos: .utility).async {
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+      proc.arguments = ["-e", script]
+      try? proc.run()
     }
   }
 
@@ -795,6 +1118,7 @@ final class UsageStore: ObservableObject {
       }.value
       guard let self, self.refreshGeneration == gen else { return }
       self.snapshot = loaded
+      self.evaluateAntigravityStatus()
       self.isRefreshing = false
       self.widgetController?.applySettings()
     }

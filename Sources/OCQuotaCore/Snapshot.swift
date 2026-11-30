@@ -374,6 +374,136 @@ public struct ProviderCardDisplay: Equatable, Identifiable, Sendable {
   }
 }
 
+public struct AntigravityActivityInfo: Equatable, Sendable {
+  public let isInstalled: Bool
+  public let isRunning: Bool
+  public let installedSummary: String
+  public let earliestActivityInWindow: Date?
+  public let lastActivityAt: Date?
+  public let sessionsInWindow: Int
+
+  public init(
+    isInstalled: Bool = false,
+    isRunning: Bool = false,
+    installedSummary: String = "",
+    earliestActivityInWindow: Date? = nil,
+    lastActivityAt: Date? = nil,
+    sessionsInWindow: Int = 0
+  ) {
+    self.isInstalled = isInstalled
+    self.isRunning = isRunning
+    self.installedSummary = installedSummary
+    self.earliestActivityInWindow = earliestActivityInWindow
+    self.lastActivityAt = lastActivityAt
+    self.sessionsInWindow = sessionsInWindow
+  }
+}
+
+public enum AntigravityResetSource: Equatable, Sendable {
+  case manual
+  case autoEstimated
+  case none
+
+  public var label: String {
+    switch self {
+    case .manual: return "ตั้งเวลาเอง"
+    case .autoEstimated: return "ประมาณอัตโนมัติ (รอบ 5 ชม.)"
+    case .none: return "ยังไม่เริ่มรอบ"
+    }
+  }
+}
+
+public struct AntigravityStatusSummary: Equatable, Sendable {
+  public let resetAt: Date?
+  public let source: AntigravityResetSource
+  public let resetText: String
+  public let isResetDue: Bool
+  public let windowProgress: Double
+
+  public init(
+    resetAt: Date?,
+    source: AntigravityResetSource,
+    resetText: String,
+    isResetDue: Bool,
+    windowProgress: Double
+  ) {
+    self.resetAt = resetAt
+    self.source = source
+    self.resetText = resetText
+    self.isResetDue = isResetDue
+    self.windowProgress = windowProgress
+  }
+}
+
+public enum AntigravityTracker {
+  public static let rollingWindowSeconds: TimeInterval = 5 * 3600
+
+  public static func evaluate(
+    activity: AntigravityActivityInfo,
+    manualResetAt: Date?,
+    now: Date = Date(),
+    timeZone: TimeZone = .current
+  ) -> AntigravityStatusSummary {
+    if let manualResetAt {
+      let remaining = manualResetAt.timeIntervalSince(now)
+      let isDue = remaining <= 0
+      let elapsed = rollingWindowSeconds - max(0, remaining)
+      let progress = max(0.0, min(1.0, elapsed / rollingWindowSeconds))
+      let text = isDue
+        ? "ครบเวลารีเซ็ตแล้ว!"
+        : ContextMath.formatResetCountdown(until: manualResetAt, now: now, timeZone: timeZone)
+      return AntigravityStatusSummary(
+        resetAt: manualResetAt,
+        source: .manual,
+        resetText: text,
+        isResetDue: isDue,
+        windowProgress: progress
+      )
+    }
+
+    if let earliest = activity.earliestActivityInWindow {
+      let estimated = earliest.addingTimeInterval(rollingWindowSeconds)
+      let remaining = estimated.timeIntervalSince(now)
+      if remaining > 0 {
+        let elapsed = now.timeIntervalSince(earliest)
+        let progress = max(0.0, min(1.0, elapsed / rollingWindowSeconds))
+        let text = ContextMath.formatResetCountdown(until: estimated, now: now, timeZone: timeZone)
+        return AntigravityStatusSummary(
+          resetAt: estimated,
+          source: .autoEstimated,
+          resetText: text,
+          isResetDue: false,
+          windowProgress: progress
+        )
+      }
+    }
+
+    return AntigravityStatusSummary(
+      resetAt: nil,
+      source: .none,
+      resetText: "พร้อมใช้งาน (กดเริ่มรอบ 5 ชม. หรือตั้งเวลา)",
+      isResetDue: false,
+      windowProgress: 0
+    )
+  }
+
+  public static func nextOccurrence(hour: Int, minute: Int, from now: Date, timeZone: TimeZone = .current) -> Date {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = timeZone
+    var comps = cal.dateComponents([.year, .month, .day], from: now)
+    comps.hour = hour
+    comps.minute = minute
+    comps.second = 0
+    guard let todayCandidate = cal.date(from: comps) else {
+      return now.addingTimeInterval(rollingWindowSeconds)
+    }
+    if todayCandidate > now.addingTimeInterval(30) {
+      return todayCandidate
+    }
+    return cal.date(byAdding: .day, value: 1, to: todayCandidate) ?? todayCandidate.addingTimeInterval(86_400)
+  }
+}
+
 public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
   public let id: String
   public let name: String
@@ -443,6 +573,7 @@ public struct UsageSnapshot: Sendable {
   public let dailyUsage: DailyUsageDisplay?
   public let providers: [ProviderCardDisplay]
   public let externalTools: [ExternalToolDisplay]
+  public let antigravityActivity: AntigravityActivityInfo
   public let contextResetHint: String
   public let updatedAt: Date
   public let errorMessage: String?
@@ -469,6 +600,7 @@ public struct UsageSnapshot: Sendable {
     dailyUsage: DailyUsageDisplay? = nil,
     providers: [ProviderCardDisplay] = [],
     externalTools: [ExternalToolDisplay] = [],
+    antigravityActivity: AntigravityActivityInfo = AntigravityActivityInfo(),
     contextResetHint: String = "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact",
     updatedAt: Date = Date(),
     errorMessage: String? = nil
@@ -494,6 +626,7 @@ public struct UsageSnapshot: Sendable {
     self.dailyUsage = dailyUsage
     self.providers = providers
     self.externalTools = externalTools
+    self.antigravityActivity = antigravityActivity
     self.contextResetHint = contextResetHint
     self.updatedAt = updatedAt
     self.errorMessage = errorMessage
@@ -542,6 +675,7 @@ public enum SnapshotBuilder {
     dailyStats: SessionStatsResponse? = nil,
     providers: [ProviderCardDisplay] = [],
     externalTools: [ExternalToolDisplay] = [],
+    antigravityActivity: AntigravityActivityInfo = AntigravityActivityInfo(),
     fetchError: String?,
     now: Date = Date(),
     timeZone: TimeZone = .current
@@ -575,6 +709,7 @@ public enum SnapshotBuilder {
         dailyUsage: dailyDisplay,
         providers: providers,
         externalTools: externalTools,
+        antigravityActivity: antigravityActivity,
         updatedAt: now,
         errorMessage: fetchError
       )
@@ -621,6 +756,7 @@ public enum SnapshotBuilder {
           dailyUsage: dailyDisplay,
           providers: providers,
           externalTools: externalTools,
+          antigravityActivity: antigravityActivity,
           updatedAt: now
         )
       }
@@ -661,6 +797,7 @@ public enum SnapshotBuilder {
         dailyUsage: dailyDisplay,
         providers: providers,
         externalTools: externalTools,
+        antigravityActivity: antigravityActivity,
         updatedAt: now
       )
     }
@@ -695,6 +832,7 @@ public enum SnapshotBuilder {
         dailyUsage: dailyDisplay,
         providers: providers,
         externalTools: externalTools,
+        antigravityActivity: antigravityActivity,
         updatedAt: now
       )
     }
@@ -727,6 +865,7 @@ public enum SnapshotBuilder {
       dailyUsage: dailyDisplay,
       providers: providers,
       externalTools: externalTools,
+      antigravityActivity: antigravityActivity,
       updatedAt: now
     )
   }

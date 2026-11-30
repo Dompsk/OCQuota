@@ -303,6 +303,45 @@ let parsedQuota = QuotaFormatter.parse(from: Data(realLimitsJSON.utf8), now: fix
 expect("real limits parses 4 meters", parsedQuota?.meters.count, 4)
 expect("real limits rolling reset", parsedQuota?.meters.first?.resetText, "อีก 2 ชม. 15 นาที (16:45)")
 
+// Test Antigravity 5h rolling tracker (auto estimate, manual override, due notification)
+let agActivity = AntigravityActivityInfo(
+  isInstalled: true,
+  isRunning: true,
+  installedSummary: "Antigravity App + IDE",
+  earliestActivityInWindow: fixedNow.addingTimeInterval(-2 * 3600), // started 2h ago -> 3h remaining
+  lastActivityAt: fixedNow.addingTimeInterval(-300),
+  sessionsInWindow: 2
+)
+let agAuto = AntigravityTracker.evaluate(activity: agActivity, manualResetAt: nil, now: fixedNow, timeZone: bkk)
+expect("antigravity auto source", agAuto.source, .autoEstimated)
+expect("antigravity auto countdown 3h", agAuto.resetText, "อีก 3 ชม. (17:30)")
+expect("antigravity auto not yet due", agAuto.isResetDue, false)
+
+let agManualFuture = AntigravityTracker.evaluate(
+  activity: agActivity,
+  manualResetAt: fixedNow.addingTimeInterval(90 * 60),
+  now: fixedNow,
+  timeZone: bkk
+)
+expect("antigravity manual overrides auto", agManualFuture.source, .manual)
+expect("antigravity manual countdown 1h30m", agManualFuture.resetText, "อีก 1 ชม. 30 นาที (16:00)")
+
+let agManualDue = AntigravityTracker.evaluate(
+  activity: agActivity,
+  manualResetAt: fixedNow.addingTimeInterval(-5),
+  now: fixedNow,
+  timeZone: bkk
+)
+expect("antigravity manual due flag", agManualDue.isResetDue, true)
+expect("antigravity manual due text", agManualDue.resetText, "ครบเวลารีเซ็ตแล้ว!")
+
+let nextOccurrenceSameDay = AntigravityTracker.nextOccurrence(hour: 17, minute: 30, from: fixedNow, timeZone: bkk)
+expect(
+  "nextOccurrence later same day",
+  ContextMath.formatResetCountdown(until: nextOccurrenceSameDay, now: fixedNow, timeZone: bkk),
+  "อีก 3 ชม. (17:30)"
+)
+
 if failures.isEmpty {
   print("ALL TESTS PASSED")
 } else {

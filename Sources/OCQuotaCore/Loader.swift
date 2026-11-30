@@ -280,6 +280,59 @@ public enum LocalToolInspector {
     let active: String?
   }
 
+  public static func scanAntigravityActivity(now: Date = Date()) -> AntigravityActivityInfo {
+    let fm = FileManager.default
+    let home = fm.homeDirectoryForCurrentUser.path
+    let runningNames = Set(
+      NSWorkspace.shared.runningApplications.compactMap { $0.localizedName?.lowercased() }
+    )
+    let hasAGApp = fm.fileExists(atPath: "/Applications/Antigravity.app")
+    let hasAGIDE = fm.fileExists(atPath: "/Applications/Antigravity IDE.app")
+    let agRunning = runningNames.contains { $0.contains("antigravity") }
+    let apps = [hasAGApp ? "App" : nil, hasAGIDE ? "IDE" : nil].compactMap { $0 }.joined(separator: " + ")
+    let summary = apps.isEmpty ? (agRunning ? "กำลังทำงานบนเครื่อง" : "ยังไม่ได้ติดตั้ง") : "Antigravity \(apps)"
+
+    // Estimate rolling 5-hour window from local ~/.gemini/antigravity/brain session timestamps
+    let brainDir = "\(home)/.gemini/antigravity/brain"
+    let windowStart = now.addingTimeInterval(-AntigravityTracker.rollingWindowSeconds)
+    var earliest: Date?
+    var latest: Date?
+    var count = 0
+
+    if let entries = try? fm.contentsOfDirectory(atPath: brainDir) {
+      for entry in entries where !entry.hasPrefix(".") {
+        let dirPath = "\(brainDir)/\(entry)"
+        let transcriptPath = "\(dirPath)/.system_generated/logs/transcript.jsonl"
+        let modDate: Date?
+        if let attrs = try? fm.attributesOfItem(atPath: transcriptPath),
+           let m = attrs[.modificationDate] as? Date
+        {
+          modDate = m
+        } else if let attrs = try? fm.attributesOfItem(atPath: dirPath),
+                  let m = attrs[.modificationDate] as? Date
+        {
+          modDate = m
+        } else {
+          modDate = nil
+        }
+
+        guard let m = modDate, m >= windowStart && m <= now.addingTimeInterval(60) else { continue }
+        count += 1
+        if earliest == nil || m < earliest! { earliest = m }
+        if latest == nil || m > latest! { latest = m }
+      }
+    }
+
+    return AntigravityActivityInfo(
+      isInstalled: hasAGApp || hasAGIDE,
+      isRunning: agRunning,
+      installedSummary: summary,
+      earliestActivityInWindow: earliest,
+      lastActivityAt: latest,
+      sessionsInWindow: count
+    )
+  }
+
   public static func scan(openCodeVersion: String? = nil) -> [ExternalToolDisplay] {
     let fm = FileManager.default
     let home = fm.homeDirectoryForCurrentUser.path
@@ -401,22 +454,26 @@ private final class LockedSlot<T>: @unchecked Sendable {
 public struct UsageLoader: Sendable {
   public typealias ToolScanner = @Sendable (String?) -> [ExternalToolDisplay]
   public typealias LocalModelReader = @Sendable () -> LocalOpenCodeModelState
+  public typealias AntigravityScanner = @Sendable (Date) -> AntigravityActivityInfo
 
   private let cli: OpenCodeCLI
   private let http: HTTPClient
   private let toolScanner: ToolScanner
   private let localModelReader: LocalModelReader
+  private let antigravityScanner: AntigravityScanner
 
   public init(
     cli: OpenCodeCLI = OpenCodeCLI(),
     http: HTTPClient = HTTPClient(),
     toolScanner: @escaping ToolScanner = LocalToolInspector.scan,
-    localModelReader: @escaping LocalModelReader = LocalOpenCodeStateReader.read
+    localModelReader: @escaping LocalModelReader = LocalOpenCodeStateReader.read,
+    antigravityScanner: @escaping AntigravityScanner = LocalToolInspector.scanAntigravityActivity
   ) {
     self.cli = cli
     self.http = http
     self.toolScanner = toolScanner
     self.localModelReader = localModelReader
+    self.antigravityScanner = antigravityScanner
   }
 
   public func load(
@@ -531,6 +588,7 @@ public struct UsageLoader: Sendable {
     }
 
     let externalTools = toolScanner(openCodeVersion)
+    let agActivity = antigravityScanner(now)
 
     do {
       guard let activeResult = activeSlot.get() else {
@@ -624,6 +682,7 @@ public struct UsageLoader: Sendable {
         dailyStats: dailyStats,
         providers: providers,
         externalTools: externalTools,
+        antigravityActivity: agActivity,
         fetchError: nil,
         now: now,
         timeZone: timeZone
@@ -659,6 +718,7 @@ public struct UsageLoader: Sendable {
         dailyStats: dailyStats,
         providers: providers,
         externalTools: externalTools,
+        antigravityActivity: agActivity,
         fetchError: String(describing: error),
         now: now,
         timeZone: timeZone

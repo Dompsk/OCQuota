@@ -389,6 +389,17 @@ struct ClassicWidgetView: View {
           )
         }
 
+        if store.agStatus.resetAt != nil || snap.antigravityActivity.isRunning {
+          let agVal = store.agManualRemainingPercent.map { "เหลือ \($0)%" }
+            ?? (store.agStatus.isResetDue ? "พร้อมใช้" : store.agSelectedModel)
+          infoRow(
+            icon: "sparkles",
+            title: "Antigravity · \(store.agSelectedModel)",
+            value: agVal,
+            sub: "รีเซ็ต: \(store.agStatus.resetText)"
+          )
+        }
+
         HStack(spacing: 4) {
           Image(systemName: "arrow.counterclockwise")
             .font(.system(size: 9))
@@ -679,6 +690,36 @@ struct GlassRingWidgetView: View {
             sub: "หรือเริ่ม Session ใหม่"
           )
         }
+      }
+
+      if store.agStatus.resetAt != nil || snap.antigravityActivity.isRunning {
+        HStack(spacing: 6) {
+          Image(systemName: "sparkles")
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(.indigo)
+          Text("Antigravity · \(store.agSelectedModel)")
+            .font(.system(size: 10, weight: .semibold))
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          if let pct = store.agManualRemainingPercent {
+            Text("\(pct)%")
+              .font(.system(size: 10, weight: .bold, design: .rounded))
+              .foregroundStyle(pct <= 25 ? .orange : .mint)
+              .monospacedDigit()
+          }
+          Text("↻ \(compactTimeOnly(store.agStatus.resetText))")
+            .font(.system(size: 9.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .monospacedDigit()
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(Color.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(Color.indigo.opacity(0.28), lineWidth: 0.75)
+        )
       }
 
       HStack(spacing: 5) {
@@ -1025,6 +1066,17 @@ struct NeonHUDWidgetView: View {
             label: "TODAY",
             value: "\(ContextMath.compactCount(daily.tokens.totalTokens)) TOK · \(daily.prompts)P",
             reset: "รีเซ็ต 00:00 · \(daily.resetText)"
+          )
+        }
+
+        if store.agStatus.resetAt != nil || snap.antigravityActivity.isRunning {
+          let agValue = store.agManualRemainingPercent.map { "\($0)% LEFT · \(store.agSelectedModel)" }
+            ?? store.agSelectedModel
+          hudRow(
+            accent: Color(red: 0.48, green: 0.56, blue: 1.0),
+            label: "ANTIGRAVITY",
+            value: agValue,
+            reset: "รีเซ็ต: \(store.agStatus.resetText)"
           )
         }
 
