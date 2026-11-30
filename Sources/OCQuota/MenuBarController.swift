@@ -56,9 +56,9 @@ final class MenuBarController: NSObject {
   private var globalClickMonitor: Any?
   private var localClickMonitor: Any?
 
-  private let panelWidth: CGFloat = 414
-  private let expandedPanelHeight: CGFloat = 576
-  private let compactPanelHeight: CGFloat = 258
+  private let panelWidth: CGFloat = 424
+  private let expandedPanelHeight: CGFloat = 588
+  private let compactPanelHeight: CGFloat = 266
   private var currentPanelHeight: CGFloat {
     (store.menuDropdownCompact && !store.showSettings) ? compactPanelHeight : expandedPanelHeight
   }
@@ -300,40 +300,80 @@ struct MenuBarDropdownWrapperView: View {
 
   private var shown: Bool { store.menuDropdownShown }
 
+  private var auraColor: Color {
+    if store.snapshot.errorMessage != nil { return .red }
+    switch store.snapshot.level {
+    case .normal: return Color(red: 0.18, green: 0.90, blue: 0.62)
+    case .warning: return Color(red: 1.0, green: 0.66, blue: 0.20)
+    case .critical: return Color(red: 1.0, green: 0.30, blue: 0.44)
+    }
+  }
+
   var body: some View {
+    let cornerRadius: CGFloat = 22
+    let cardWidth: CGFloat = (store.menuDropdownCompact && !store.showSettings) ? 356 : 388
+
     VStack(spacing: 0) {
       ZStack {
-        GlassBackground(material: .popover)
+        // 1. Deep translucent frosted glass blur
+        GlassBackground(material: .hudWindow)
 
+        // 2. Subtle dark tint for crisp text legibility on bright wallpapers
+        Color.black.opacity(0.18)
+          .allowsHitTesting(false)
+
+        // 3. Ambient status glow (top-left) + cool indigo counter-aura (bottom-right)
+        RadialGradient(
+          colors: [auraColor.opacity(0.20), Color.clear],
+          center: .topLeading,
+          startRadius: 10,
+          endRadius: 260
+        )
+        .allowsHitTesting(false)
+
+        RadialGradient(
+          colors: [Color.indigo.opacity(0.16), Color.clear],
+          center: .bottomTrailing,
+          startRadius: 10,
+          endRadius: 240
+        )
+        .allowsHitTesting(false)
+
+        // 4. Liquid Glass specular top-edge sheen
         LinearGradient(
-          colors: [Color.white.opacity(0.06), Color.clear],
+          colors: [
+            Color.white.opacity(0.16),
+            Color.white.opacity(0.03),
+            Color.clear,
+          ],
           startPoint: .top,
-          endPoint: .center
+          endPoint: UnitPoint(x: 0.5, y: 0.28)
         )
         .allowsHitTesting(false)
 
         QuotaPopoverView(store: store)
       }
-      .frame(width: (store.menuDropdownCompact && !store.showSettings) ? 344 : 382)
+      .frame(width: cardWidth)
       .fixedSize(horizontal: false, vertical: true)
-      .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+      .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
       .overlay(
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
           .strokeBorder(
             LinearGradient(
               colors: [
-                Color.white.opacity(0.32),
-                Color.white.opacity(0.10),
-                Color.white.opacity(0.06),
+                Color.white.opacity(0.46),
+                Color.white.opacity(0.14),
+                auraColor.opacity(0.20),
+                Color.white.opacity(0.22),
               ],
               startPoint: .topLeading,
               endPoint: .bottomTrailing
             ),
-            lineWidth: 1
+            lineWidth: 1.1
           )
       )
-      .shadow(color: Color.black.opacity(0.45), radius: 16, x: 0, y: 8)
-      .scaleEffect(x: shown ? 1.0 : 0.88, y: shown ? 1.0 : 0.74, anchor: .top)
+      .shadow(color: Color.black.opacity(0.48), radius: 22, x: 0, y: 12)
+      .scaleEffect(x: shown ? 1.0 : 0.88, y: shown ? 1.0 : 0.76, anchor: .top)
       .offset(y: shown ? 6 : -14)
       .opacity(shown ? 1.0 : 0.0)
       .animation(.spring(response: 0.34, dampingFraction: 0.72), value: shown)

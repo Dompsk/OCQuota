@@ -72,13 +72,7 @@ struct QuotaPopoverView: View {
       } else if store.menuDropdownCompact {
         compactDropdownContent
       } else {
-        Picker("", selection: $store.selectedTab) {
-          ForEach(PopoverTab.allCases) { tab in
-            Text(tab.rawValue).tag(tab)
-          }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        glassTabPicker
 
         ScrollView(.vertical, showsIndicators: false) {
           VStack(alignment: .leading, spacing: 10) {
@@ -101,10 +95,57 @@ struct QuotaPopoverView: View {
       }
 
       Divider()
+        .overlay(Color.white.opacity(0.12))
       footerSection
     }
-    .padding(isCompactNow ? 12 : 14)
-    .frame(width: isCompactNow ? 344 : 382)
+    .padding(isCompactNow ? 13 : 15)
+    .frame(width: isCompactNow ? 356 : 388)
+  }
+
+  private var glassTabPicker: some View {
+    HStack(spacing: 4) {
+      ForEach(PopoverTab.allCases) { tab in
+        let isSelected = store.selectedTab == tab
+        Button {
+          withAnimation(.spring(response: 0.28, dampingFraction: 0.76)) {
+            store.selectedTab = tab
+          }
+        } label: {
+          Text(tab.rawValue)
+            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .rounded))
+            .foregroundStyle(isSelected ? .white : .secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(
+              Group {
+                if isSelected {
+                  RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(
+                      LinearGradient(
+                        colors: [Color.white.opacity(0.22), Color.white.opacity(0.10)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                      )
+                    )
+                    .overlay(
+                      RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
+                    )
+                    .shadow(color: Color.black.opacity(0.22), radius: 4, x: 0, y: 2)
+                }
+              }
+            )
+        }
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
+        .focusEffectDisabled()
+      }
+    }
+    .padding(3)
+    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+    )
   }
 
   // MARK: - Settings View
@@ -337,7 +378,7 @@ struct QuotaPopoverView: View {
 
           Spacer()
 
-          Text("v2.5")
+          Text("v2.6 · Glass")
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
@@ -356,9 +397,9 @@ struct QuotaPopoverView: View {
         .foregroundStyle(.secondary)
       content()
     }
-    .padding(10)
+    .padding(11)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+    .background(glassSurfaceBackground(cornerRadius: 14))
   }
 
   private var compactDropdownContent: some View {
@@ -420,8 +461,8 @@ struct QuotaPopoverView: View {
             .controlSize(.mini)
           }
         }
-        .padding(9)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+        .padding(11)
+        .background(glassSurfaceBackground(cornerRadius: 14))
       } else {
         Text(snap.detail)
           .font(.caption)
@@ -469,20 +510,23 @@ struct QuotaPopoverView: View {
             Text("กลับ")
               .font(.caption.weight(.semibold))
           }
-          .padding(.horizontal, 6)
-          .padding(.vertical, 3)
-          .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(Color.white.opacity(0.10), in: Capsule())
+          .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
         }
         .buttonStyle(BouncyButtonStyle())
+        .focusEffectDisabled()
 
         Text("ตั้งค่า")
-          .font(.headline)
+          .font(.system(size: 14, weight: .bold, design: .rounded))
       } else {
         Text("OCQuota")
-          .font(.headline)
+          .font(.system(size: 14.5, weight: .bold, design: .rounded))
+          .fixedSize()
         statusBadge
       }
-      Spacer()
+      Spacer(minLength: 4)
       if store.menuDropdownPinned {
         Image(systemName: "pin.fill")
           .font(.caption2)
@@ -495,21 +539,24 @@ struct QuotaPopoverView: View {
             .controlSize(.small)
             .scaleEffect(0.75)
         } else {
-          Text("อัปเดต \(timeString(snap.updatedAt))")
+          Text(timeString(snap.updatedAt))
             .font(.caption2)
             .foregroundStyle(.secondary)
             .monospacedDigit()
+            .fixedSize()
         }
         Button {
           store.toggleMenuDropdownCompact()
         } label: {
           Image(systemName: store.menuDropdownCompact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
             .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(4)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+            .foregroundStyle(.primary.opacity(0.82))
+            .frame(width: 24, height: 24)
+            .background(Color.white.opacity(0.10), in: Circle())
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
         }
         .buttonStyle(BouncyButtonStyle())
+        .focusEffectDisabled()
         .help(store.menuDropdownCompact ? "ขยายหน้าต่างเต็ม" : "ย่อหน้าต่างให้กะทัดรัด")
       }
       Button {
@@ -517,14 +564,16 @@ struct QuotaPopoverView: View {
       } label: {
         Image(systemName: "gearshape.fill")
           .font(.system(size: 10.5, weight: .semibold))
-          .foregroundStyle(store.showSettings ? Color.accentColor : .secondary)
-          .padding(4)
+          .foregroundStyle(store.showSettings ? .white : .primary.opacity(0.82))
+          .frame(width: 24, height: 24)
           .background(
-            store.showSettings ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.08),
-            in: RoundedRectangle(cornerRadius: 5)
+            store.showSettings ? Color.accentColor.opacity(0.85) : Color.white.opacity(0.10),
+            in: Circle()
           )
+          .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
       }
       .buttonStyle(BouncyButtonStyle())
+      .focusEffectDisabled()
       .help("ตั้งค่า OCQuota")
     }
   }
@@ -534,18 +583,18 @@ struct QuotaPopoverView: View {
     let text: String
     if snap.errorMessage != nil {
       color = .red
-      text = "เชื่อมต่อไม่ได้"
+      text = "ออฟไลน์"
     } else {
       switch snap.sessionStatus {
       case .active:
         color = .green
-        text = snap.sessionStatus.label
+        text = "กำลังทำงาน"
       case .recent:
-        color = .blue
-        text = store.selectedSessionID == nil ? snap.sessionStatus.label : "เลือก Session"
+        color = .cyan
+        text = store.selectedSessionID == nil ? "ล่าสุด" : "เลือกเอง"
       case .none:
         color = .secondary
-        text = snap.sessionStatus.label
+        text = "ว่าง"
       }
     }
 
@@ -553,13 +602,17 @@ struct QuotaPopoverView: View {
       Circle()
         .fill(color)
         .frame(width: 6, height: 6)
+        .shadow(color: color.opacity(0.75), radius: 3)
       Text(text)
-        .font(.caption2.weight(.medium))
+        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
         .foregroundStyle(color)
+        .lineLimit(1)
     }
-    .padding(.horizontal, 7)
-    .padding(.vertical, 2)
-    .background(color.opacity(0.14), in: Capsule())
+    .fixedSize()
+    .padding(.horizontal, 8)
+    .padding(.vertical, 3)
+    .background(color.opacity(0.15), in: Capsule())
+    .overlay(Capsule().strokeBorder(color.opacity(0.28), lineWidth: 0.7))
   }
 
   private func errorCard(_ message: String) -> some View {
@@ -703,9 +756,9 @@ struct QuotaPopoverView: View {
           .foregroundStyle(.secondary)
       }
     }
-    .padding(10)
+    .padding(11)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+    .background(glassSurfaceBackground(cornerRadius: 14))
   }
 
   private var sessionSwitcherRow: some View {
@@ -801,9 +854,9 @@ struct QuotaPopoverView: View {
         }
       }
     }
-    .padding(10)
+    .padding(11)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+    .background(glassSurfaceBackground(cornerRadius: 14))
   }
 
   private func dailySection(_ daily: DailyUsageDisplay) -> some View {
@@ -862,9 +915,9 @@ struct QuotaPopoverView: View {
           .monospacedDigit()
       }
     }
-    .padding(10)
+    .padding(11)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+    .background(glassSurfaceBackground(cornerRadius: 14))
   }
 
   private func weeklyBarChart(_ points: [DailyActivityPoint]) -> some View {
@@ -1197,27 +1250,42 @@ struct QuotaPopoverView: View {
   // MARK: - Footer
 
   private var footerSection: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: 6) {
       Button {
         store.refresh()
       } label: {
-        Label("Refresh", systemImage: "arrow.clockwise")
+        HStack(spacing: 4) {
+          Image(systemName: "arrow.clockwise")
+            .font(.system(size: 10, weight: .semibold))
+          Text("Refresh")
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+        }
+        .fixedSize()
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(glassPillBackground)
       }
-      .buttonStyle(.bordered)
-      .controlSize(.small)
+      .buttonStyle(BouncyButtonStyle())
+      .focusEffectDisabled()
       .disabled(store.isRefreshing)
       .keyboardShortcut("r")
 
       Button {
         store.toggleWidgetVisible()
       } label: {
-        Label(
-          store.widgetVisible ? "ซ่อนวิดเจ็ต" : "วิดเจ็ต",
-          systemImage: store.widgetVisible ? "macwindow.badge.plus" : "macwindow"
-        )
+        HStack(spacing: 4) {
+          Image(systemName: store.widgetVisible ? "macwindow.badge.plus" : "macwindow")
+            .font(.system(size: 10, weight: .semibold))
+          Text(store.widgetVisible ? "ซ่อน" : "วิดเจ็ต")
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+        }
+        .fixedSize()
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(glassPillBackground)
       }
-      .buttonStyle(.bordered)
-      .controlSize(.small)
+      .buttonStyle(BouncyButtonStyle())
+      .focusEffectDisabled()
 
       Menu {
         Button("OpenCode Console") { openURL(snap.consoleURL) }
@@ -1226,100 +1294,88 @@ struct QuotaPopoverView: View {
         Button("Claude Usage") { openURL("https://claude.ai/settings/usage") }
         Button("Gemini Web") { openURL("https://gemini.google.com") }
         Divider()
-        Menu("สไตล์วิดเจ็ต (\(store.widgetTheme.shortName))") {
-          ForEach(WidgetTheme.allCases) { theme in
-            Button {
-              store.setWidgetTheme(theme)
-            } label: {
-              if store.widgetTheme == theme {
-                Label(theme.displayName, systemImage: "checkmark")
-              } else {
-                Text(theme.displayName)
-              }
-            }
-          }
+        Button("เปิดหน้าตั้งค่า (Settings)") {
+          if !store.showSettings { store.toggleSettings() }
         }
-        Menu("ความโปร่งใสวิดเจ็ต (\(Int((store.widgetOpacity * 100).rounded()))%)") {
-          ForEach([1.0, 0.85, 0.70], id: \.self) { level in
-            Button {
-              store.setWidgetOpacity(level)
-            } label: {
-              let pct = Int((level * 100).rounded())
-              if abs(store.widgetOpacity - level) < 0.02 {
-                Label("\(pct)%", systemImage: "checkmark")
-              } else {
-                Text("\(pct)%")
-              }
-            }
-          }
-        }
-        Menu("รูปแบบแถบเมนู") {
-          ForEach(MenuBarDisplayMode.allCases) { mode in
-            Button {
-              store.setMenuBarDisplayMode(mode)
-            } label: {
-              if store.menuBarDisplayMode == mode {
-                Label(mode.label, systemImage: "checkmark")
-              } else {
-                Text(mode.label)
-              }
-            }
-          }
-        }
-        Button(store.widgetAlwaysOnTop ? "วางวิดเจ็ตบน Desktop" : "ให้วิดเจ็ตลอยทับหน้าต่างอื่น") {
-          store.toggleWidgetAlwaysOnTop()
-        }
-        Button(store.widgetCompact ? "ขยายขนาดวิดเจ็ต" : "ย่อขนาดวิดเจ็ต") {
-          store.toggleWidgetCompact()
-        }
-        Divider()
-        Button {
-          store.toggleNotifyLowContext()
-        } label: {
-          if store.notifyLowContext {
-            Label("แจ้งเตือนเมื่อ Context < 15%", systemImage: "checkmark")
-          } else {
-            Text("แจ้งเตือนเมื่อ Context < 15%")
-          }
-        }
-        Button {
-          store.toggleLaunchAtLogin()
-        } label: {
-          if store.launchAtLogin {
-            Label("เปิดอัตโนมัติตอนเปิดเครื่อง", systemImage: "checkmark")
-          } else {
-            Text("เปิดอัตโนมัติตอนเปิดเครื่อง")
-          }
-        }
-        Divider()
         Button("รีสตาร์ทแอป OCQuota") {
           store.restartApp()
         }
       } label: {
-        Label("Consoles", systemImage: "safari")
+        HStack(spacing: 4) {
+          Image(systemName: "safari")
+            .font(.system(size: 10, weight: .semibold))
+          Text("Consoles")
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+        }
+        .fixedSize()
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(glassPillBackground)
       }
-      .menuStyle(.borderedButton)
-      .controlSize(.small)
+      .menuStyle(.borderlessButton)
+      .fixedSize()
+      .focusEffectDisabled()
 
-      Spacer()
+      Spacer(minLength: 4)
 
       Button("Restart") {
         store.restartApp()
       }
-      .buttonStyle(.plain)
-      .font(.caption)
+      .buttonStyle(BouncyButtonStyle())
+      .focusEffectDisabled()
+      .font(.system(size: 11, weight: .medium, design: .rounded))
       .foregroundStyle(.secondary)
+      .fixedSize()
       .help("รีสตาร์ทแอป OCQuota ใหม่")
       .keyboardShortcut("r", modifiers: [.command, .shift])
 
       Button("Quit") {
         NSApplication.shared.terminate(nil)
       }
-      .buttonStyle(.plain)
-      .font(.caption)
+      .buttonStyle(BouncyButtonStyle())
+      .focusEffectDisabled()
+      .font(.system(size: 11, weight: .medium, design: .rounded))
       .foregroundStyle(.secondary)
+      .fixedSize()
       .keyboardShortcut("q")
     }
+  }
+
+  private var glassPillBackground: some View {
+    Capsule()
+      .fill(
+        LinearGradient(
+          colors: [Color.white.opacity(0.14), Color.white.opacity(0.06)],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+      )
+      .overlay(
+        Capsule()
+          .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.75)
+      )
+  }
+
+  private func glassSurfaceBackground(cornerRadius: CGFloat = 14) -> some View {
+    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      .fill(
+        LinearGradient(
+          colors: [Color.white.opacity(0.10), Color.white.opacity(0.04)],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing
+        )
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+          .strokeBorder(
+            LinearGradient(
+              colors: [Color.white.opacity(0.24), Color.white.opacity(0.06)],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            ),
+            lineWidth: 0.8
+          )
+      )
   }
 
   // MARK: - Helpers
@@ -1364,13 +1420,21 @@ struct QuotaPopoverView: View {
     return GeometryReader { geo in
       ZStack(alignment: .leading) {
         Capsule()
-          .fill(Color.primary.opacity(0.12))
+          .fill(Color.white.opacity(0.12))
         Capsule()
-          .fill(tint)
-          .frame(width: max(clamped > 0 ? 4 : 0, geo.size.width * clamped))
+          .fill(
+            LinearGradient(
+              colors: [tint.opacity(0.85), tint],
+              startPoint: .leading,
+              endPoint: .trailing
+            )
+          )
+          .frame(width: max(clamped > 0 ? 6 : 0, geo.size.width * clamped))
+          .shadow(color: tint.opacity(0.55), radius: 4, x: 0, y: 0)
+          .animation(.spring(response: 0.45, dampingFraction: 0.78), value: clamped)
       }
     }
-    .frame(height: 6)
+    .frame(height: 6.5)
   }
 
   private func levelColor(_ level: UsageLevel) -> Color {
