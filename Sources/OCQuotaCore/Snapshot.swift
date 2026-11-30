@@ -59,6 +59,16 @@ public struct SessionStatsModelBreakdown: Decodable, Equatable, Sendable {
   }
 }
 
+public struct SessionStatsActivityEntry: Decodable, Equatable, Sendable {
+  public let date: String
+  public let steps: Int
+
+  public init(date: String, steps: Int) {
+    self.date = date
+    self.steps = steps
+  }
+}
+
 public struct SessionStatsInfo: Decodable, Sendable {
   public let sessions: Int
   public let prompts: Int
@@ -66,6 +76,23 @@ public struct SessionStatsInfo: Decodable, Sendable {
   public let tokens: TokenUsage
   public let cost: Double
   public let models: [SessionStatsModelBreakdown]?
+  public let activity: [SessionStatsActivityEntry]?
+}
+
+public struct DailyActivityPoint: Equatable, Identifiable, Sendable {
+  public let id: String
+  public let date: String
+  public let shortLabel: String
+  public let steps: Int
+  public let isToday: Bool
+
+  public init(date: String, shortLabel: String, steps: Int, isToday: Bool) {
+    self.id = date
+    self.date = date
+    self.shortLabel = shortLabel
+    self.steps = steps
+    self.isToday = isToday
+  }
 }
 
 public struct SessionStatsResponse: Decodable, Sendable {
@@ -320,6 +347,7 @@ public struct DailyUsageDisplay: Equatable, Sendable {
   public let cost: Double
   public let resetText: String
   public let models: [ModelUsageRow]
+  public let weeklyActivity: [DailyActivityPoint]
 
   public init(
     sessions: Int,
@@ -328,7 +356,8 @@ public struct DailyUsageDisplay: Equatable, Sendable {
     tokens: TokenUsage,
     cost: Double,
     resetText: String,
-    models: [ModelUsageRow] = []
+    models: [ModelUsageRow] = [],
+    weeklyActivity: [DailyActivityPoint] = []
   ) {
     self.sessions = sessions
     self.prompts = prompts
@@ -337,6 +366,7 @@ public struct DailyUsageDisplay: Equatable, Sendable {
     self.cost = cost
     self.resetText = resetText
     self.models = models
+    self.weeklyActivity = weeklyActivity
   }
 }
 
@@ -673,6 +703,7 @@ public enum SnapshotBuilder {
     parsedQuota: ParsedQuota? = nil,
     quota: String? = nil,
     dailyStats: SessionStatsResponse? = nil,
+    weeklyStats: SessionStatsResponse? = nil,
     providers: [ProviderCardDisplay] = [],
     externalTools: [ExternalToolDisplay] = [],
     antigravityActivity: AntigravityActivityInfo = AntigravityActivityInfo(),
@@ -683,7 +714,12 @@ public enum SnapshotBuilder {
     let resolvedQuotaMeters = parsedQuota?.meters ?? []
     let resolvedQuotaSummary = parsedQuota?.summary ?? quota
     let resolvedConsoleURL = parsedQuota?.usageURL ?? defaultConsoleURL
-    let dailyDisplay = makeDailyUsage(from: dailyStats?.data, now: now, timeZone: timeZone)
+    let dailyDisplay = makeDailyUsage(
+      from: dailyStats?.data,
+      weeklyActivitySource: weeklyStats?.data.activity,
+      now: now,
+      timeZone: timeZone
+    )
     let activeKeys = Set((active?.data ?? [:]).keys)
     let choices = makeSessionChoices(
       recentSessions: recentSessions,
@@ -922,6 +958,7 @@ public enum SnapshotBuilder {
 
   private static func makeDailyUsage(
     from info: SessionStatsInfo?,
+    weeklyActivitySource: [SessionStatsActivityEntry]?,
     now: Date,
     timeZone: TimeZone
   ) -> DailyUsageDisplay? {
@@ -945,6 +982,12 @@ public enum SnapshotBuilder {
       }
       .sorted { $0.totalTokens > $1.totalTokens }
 
+    let weeklyPoints = makeWeeklyActivityPoints(
+      entries: weeklyActivitySource ?? info.activity ?? [],
+      now: now,
+      timeZone: timeZone
+    )
+
     return DailyUsageDisplay(
       sessions: info.sessions,
       prompts: info.prompts,
@@ -952,8 +995,40 @@ public enum SnapshotBuilder {
       tokens: info.tokens,
       cost: info.cost,
       resetText: resetText,
-      models: modelRows
+      models: modelRows,
+      weeklyActivity: weeklyPoints
     )
+  }
+
+  public static func makeWeeklyActivityPoints(
+    entries: [SessionStatsActivityEntry],
+    now: Date,
+    timeZone: TimeZone
+  ) -> [DailyActivityPoint] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let startOfToday = calendar.startOfDay(for: now)
+
+    let isoFormatter = DateFormatter()
+    isoFormatter.calendar = calendar
+    isoFormatter.timeZone = timeZone
+    isoFormatter.locale = Locale(identifier: "en_US_POSIX")
+    isoFormatter.dateFormat = "yyyy-MM-dd"
+
+    let thaiWeekdays = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"]
+    let byDate = Dictionary(entries.map { ($0.date, $0.steps) }, uniquingKeysWith: +)
+
+    return (-6...0).compactMap { offset in
+      guard let day = calendar.date(byAdding: .day, value: offset, to: startOfToday) else { return nil }
+      let dateStr = isoFormatter.string(from: day)
+      let weekdayIdx = max(1, min(7, calendar.component(.weekday, from: day))) - 1
+      return DailyActivityPoint(
+        date: dateStr,
+        shortLabel: thaiWeekdays[weekdayIdx],
+        steps: byDate[dateStr] ?? 0,
+        isToday: offset == 0
+      )
+    }
   }
 }
 

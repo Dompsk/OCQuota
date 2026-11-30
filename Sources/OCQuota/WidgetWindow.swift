@@ -83,6 +83,7 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
     }
     guard let panel else { return }
     applyLevel(to: panel)
+    panel.alphaValue = CGFloat(store.widgetOpacity)
     updatePanelSize(panel)
     panel.orderFront(nil)
   }
@@ -94,6 +95,7 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
   func applySettings() {
     guard let panel else { return }
     applyLevel(to: panel)
+    panel.alphaValue = CGFloat(store.widgetOpacity)
     updatePanelSize(panel)
   }
 

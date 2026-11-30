@@ -33,7 +33,43 @@ public struct OpenCodeCLI: Sendable {
     try runner(path)
   }
 
+  private struct LocalServiceConfig: Decodable {
+    let url: String
+    let password: String?
+  }
+
+  /// Fast direct local HTTP request to the running OpenCode server via ~/.local/state/opencode/service.json.
+  /// Falls back cleanly to `opencode api get` if service.json is unavailable or the local HTTP request fails.
   public static func system(_ path: String) throws -> Data {
+    if let data = tryDirectLocalHTTP(path) {
+      return data
+    }
+    return try cliSubprocess(path)
+  }
+
+  private static func tryDirectLocalHTTP(_ path: String) -> Data? {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let servicePath = "\(home)/.local/state/opencode/service.json"
+    guard let configData = FileManager.default.contents(atPath: servicePath),
+          let config = try? JSONDecoder().decode(LocalServiceConfig.self, from: configData)
+    else { return nil }
+
+    let base = config.url.hasSuffix("/") ? String(config.url.dropLast()) : config.url
+    let normalizedPath = path.hasPrefix("/") ? path : "/\(path)"
+    guard let url = URL(string: base + normalizedPath) else { return nil }
+
+    var request = URLRequest(url: url, timeoutInterval: 2.5)
+    request.httpMethod = "GET"
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let password = config.password, !password.isEmpty {
+      let token = Data("opencode:\(password)".utf8).base64EncodedString()
+      request.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
+    }
+
+    return try? HTTPClient.system(request)
+  }
+
+  private static func cliSubprocess(_ path: String) throws -> Data {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = [
@@ -483,9 +519,13 @@ public struct UsageLoader: Sendable {
   ) -> UsageSnapshot {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
-    let startOfTodayMs = Int64(calendar.startOfDay(for: now).timeIntervalSince1970 * 1000.0)
+    let startOfToday = calendar.startOfDay(for: now)
+    let startOfTodayMs = Int64(startOfToday.timeIntervalSince1970 * 1000.0)
+    let startOf7Days = calendar.date(byAdding: .day, value: -6, to: startOfToday) ?? startOfToday
+    let startOf7DaysMs = Int64(startOf7Days.timeIntervalSince1970 * 1000.0)
     let tzEncoded = timeZone.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
     let statsPath = "/api/experimental/session/stats?from=\(startOfTodayMs)&timezone=\(tzEncoded)"
+    let weeklyStatsPath = "/api/experimental/session/stats?from=\(startOf7DaysMs)&timezone=\(tzEncoded)"
 
     let localModelState = localModelReader()
 
@@ -497,6 +537,7 @@ public struct UsageLoader: Sendable {
     let modelsSlot = LockedSlot<Result<ModelsResponse, Error>?>(nil)
     let quotaSlot = LockedSlot<ParsedQuota?>(nil)
     let statsSlot = LockedSlot<SessionStatsResponse?>(nil)
+    let weeklyStatsSlot = LockedSlot<SessionStatsResponse?>(nil)
     let credsSlot = LockedSlot<CredentialsResponse?>(nil)
     let infoSlot = LockedSlot<OpenCodeInfoResponse?>(nil)
     let ollamaTagsSlot = LockedSlot<OllamaTagsResponse?>(nil)
@@ -537,6 +578,12 @@ public struct UsageLoader: Sendable {
     group.enter()
     queue.async {
       defer { group.leave() }
+      weeklyStatsSlot.set(try? cli.get(weeklyStatsPath, as: SessionStatsResponse.self))
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
       credsSlot.set(try? cli.get("/api/credential", as: CredentialsResponse.self))
     }
 
@@ -562,6 +609,7 @@ public struct UsageLoader: Sendable {
 
     let parsedQuota = quotaSlot.get()
     let dailyStats = statsSlot.get()
+    let weeklyStats = weeklyStatsSlot.get()
     let recentSessions = recentSlot.get()
     let creds = credsSlot.get()?.data ?? []
     let openCodeVersion = infoSlot.get()?.version
@@ -680,6 +728,7 @@ public struct UsageLoader: Sendable {
         localModelState: localModelState,
         parsedQuota: parsedQuota,
         dailyStats: dailyStats,
+        weeklyStats: weeklyStats,
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: agActivity,
@@ -716,6 +765,7 @@ public struct UsageLoader: Sendable {
         localModelState: localModelState,
         parsedQuota: parsedQuota,
         dailyStats: dailyStats,
+        weeklyStats: weeklyStats,
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: agActivity,

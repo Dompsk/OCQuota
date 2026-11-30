@@ -1,5 +1,6 @@
 import AppKit
 import OCQuotaCore
+import ServiceManagement
 import SwiftUI
 
 enum PopoverTab: String, CaseIterable, Identifiable {
@@ -10,6 +11,22 @@ enum PopoverTab: String, CaseIterable, Identifiable {
   var id: String { rawValue }
 }
 
+enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
+  case full = "full"
+  case compact = "compact"
+  case withAntigravity = "withAntigravity"
+
+  var id: String { rawValue }
+
+  var label: String {
+    switch self {
+    case .full: return "แบบเต็ม (OC 956k · 91%)"
+    case .compact: return "แบบสั้น (OC 91%)"
+    case .withAntigravity: return "รวม Antigravity (OC 91% · AG)"
+    }
+  }
+}
+
 @main
 struct OCQuotaApp: App {
   @StateObject private var store = UsageStore()
@@ -18,7 +35,7 @@ struct OCQuotaApp: App {
     MenuBarExtra {
       QuotaPopoverView(store: store)
     } label: {
-      Text(store.snapshot.title)
+      Text(store.menuBarTitle)
         .monospacedDigit()
     }
     .menuBarExtraStyle(.window)
@@ -224,21 +241,38 @@ struct QuotaPopoverView: View {
           }
         }
 
-        if let total = snap.sessionTotalTokens, total.totalTokens > 0 {
-          Text("สะสมทั้ง session: \(ContextMath.compactCount(total.totalTokens)) tokens")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
+        HStack(spacing: 8) {
+          if let total = snap.sessionTotalTokens, total.totalTokens > 0 {
+            Text("สะสมทั้ง session: \(ContextMath.compactCount(total.totalTokens))")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
+          }
+          if let tokens = snap.lastTokens, let cacheHit = ContextMath.cacheHitPercent(tokens: tokens), cacheHit > 0 {
+            Text("Cache Hit \(cacheHit)%")
+              .font(.caption2.weight(.medium))
+              .foregroundStyle(.mint)
+              .padding(.horizontal, 5)
+              .padding(.vertical, 1)
+              .background(Color.mint.opacity(0.14), in: Capsule())
+              .monospacedDigit()
+          }
         }
 
         HStack(spacing: 4) {
           Image(systemName: "arrow.counterclockwise")
             .font(.caption2)
             .foregroundStyle(.secondary)
-          Text("Reset context: \(snap.contextResetHint)")
+          Text("Reset: \(snap.contextResetHint)")
             .font(.caption2)
             .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          Button(store.copiedCompact ? "คัดลอกแล้ว ✓" : "Copy /compact") {
+            store.copyCompactCommand()
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.mini)
         }
       } else {
         Text(snap.detail)
@@ -390,6 +424,11 @@ struct QuotaPopoverView: View {
         }
       }
 
+      if !daily.weeklyActivity.isEmpty {
+        Divider().opacity(0.4)
+        weeklyBarChart(daily.weeklyActivity)
+      }
+
       HStack(spacing: 4) {
         Image(systemName: "clock.arrow.circlepath")
           .font(.caption2)
@@ -403,6 +442,56 @@ struct QuotaPopoverView: View {
     .padding(10)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+  }
+
+  private func weeklyBarChart(_ points: [DailyActivityPoint]) -> some View {
+    let maxSteps = max(1, points.map(\.steps).max() ?? 1)
+    let total7d = points.reduce(0) { $0 + $1.steps }
+
+    return VStack(alignment: .leading, spacing: 5) {
+      HStack {
+        Text("กิจกรรม 7 วันล่าสุด")
+          .font(.caption2.weight(.medium))
+          .foregroundStyle(.secondary)
+        Spacer()
+        Text("\(total7d) steps")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+          .monospacedDigit()
+      }
+
+      HStack(alignment: .bottom, spacing: 6) {
+        ForEach(points) { pt in
+          let ratio = Double(pt.steps) / Double(maxSteps)
+          let barHeight = pt.steps > 0 ? max(5.0, ratio * 34.0) : 3.0
+          VStack(spacing: 3) {
+            if pt.steps > 0 {
+              Text("\(pt.steps)")
+                .font(.system(size: 8.5, weight: pt.isToday ? .bold : .regular))
+                .foregroundStyle(pt.isToday ? .green : .secondary)
+                .monospacedDigit()
+            } else {
+              Text(" ")
+                .font(.system(size: 8.5))
+            }
+
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+              .fill(
+                pt.isToday
+                  ? Color.green.opacity(0.9)
+                  : (pt.steps > 0 ? Color.blue.opacity(0.65) : Color.primary.opacity(0.12))
+              )
+              .frame(height: barHeight)
+
+            Text(pt.shortLabel)
+              .font(.system(size: 9, weight: pt.isToday ? .bold : .regular))
+              .foregroundStyle(pt.isToday ? .primary : .secondary)
+          }
+          .frame(maxWidth: .infinity)
+        }
+      }
+      .frame(height: 58, alignment: .bottom)
+    }
   }
 
   // MARK: - Tab 2: Providers
@@ -727,11 +816,57 @@ struct QuotaPopoverView: View {
             }
           }
         }
+        Menu("ความโปร่งใสวิดเจ็ต (\(Int((store.widgetOpacity * 100).rounded()))%)") {
+          ForEach([1.0, 0.85, 0.70], id: \.self) { level in
+            Button {
+              store.setWidgetOpacity(level)
+            } label: {
+              let pct = Int((level * 100).rounded())
+              if abs(store.widgetOpacity - level) < 0.02 {
+                Label("\(pct)%", systemImage: "checkmark")
+              } else {
+                Text("\(pct)%")
+              }
+            }
+          }
+        }
+        Menu("รูปแบบแถบเมนู") {
+          ForEach(MenuBarDisplayMode.allCases) { mode in
+            Button {
+              store.setMenuBarDisplayMode(mode)
+            } label: {
+              if store.menuBarDisplayMode == mode {
+                Label(mode.label, systemImage: "checkmark")
+              } else {
+                Text(mode.label)
+              }
+            }
+          }
+        }
         Button(store.widgetAlwaysOnTop ? "วางวิดเจ็ตบน Desktop" : "ให้วิดเจ็ตลอยทับหน้าต่างอื่น") {
           store.toggleWidgetAlwaysOnTop()
         }
         Button(store.widgetCompact ? "ขยายขนาดวิดเจ็ต" : "ย่อขนาดวิดเจ็ต") {
           store.toggleWidgetCompact()
+        }
+        Divider()
+        Button {
+          store.toggleNotifyLowContext()
+        } label: {
+          if store.notifyLowContext {
+            Label("แจ้งเตือนเมื่อ Context < 15%", systemImage: "checkmark")
+          } else {
+            Text("แจ้งเตือนเมื่อ Context < 15%")
+          }
+        }
+        Button {
+          store.toggleLaunchAtLogin()
+        } label: {
+          if store.launchAtLogin {
+            Label("เปิดอัตโนมัติตอนเปิดเครื่อง", systemImage: "checkmark")
+          } else {
+            Text("เปิดอัตโนมัติตอนเปิดเครื่อง")
+          }
         }
         Divider()
         Button("รีสตาร์ทแอป OCQuota") {
@@ -854,6 +989,11 @@ final class UsageStore: ObservableObject {
   @Published var widgetAlwaysOnTop: Bool
   @Published var widgetCompact: Bool
   @Published var widgetTheme: WidgetTheme
+  @Published var widgetOpacity: Double
+  @Published var menuBarDisplayMode: MenuBarDisplayMode
+  @Published var notifyLowContext: Bool
+  @Published private(set) var launchAtLogin: Bool
+  @Published private(set) var copiedCompact: Bool = false
 
   // Antigravity tracker state
   @Published var agSelectedModel: String
@@ -866,17 +1006,48 @@ final class UsageStore: ObservableObject {
   private let loader = UsageLoader()
   private var refreshGeneration = 0
   private var lastStateFingerprint = LocalOpenCodeStateReader.stateFingerprint()
+  private var lastLowContextNotifiedSessionID: String?
   private var widgetController: WidgetWindowController?
 
   private let visibleKey = "OCQuota.widgetVisible"
   private let onTopKey = "OCQuota.widgetAlwaysOnTop"
   private let compactKey = "OCQuota.widgetCompact"
   private let themeKey = "OCQuota.widgetTheme"
+  private let opacityKey = "OCQuota.widgetOpacity"
+  private let menuModeKey = "OCQuota.menuBarDisplayMode"
+  private let lowCtxNotifyKey = "OCQuota.notifyLowContext"
   private let agModelKey = "OCQuota.agSelectedModel"
   private let agResetKey = "OCQuota.agManualResetAt"
   private let agPercentKey = "OCQuota.agManualRemainingPercent"
   private let agNotifyKey = "OCQuota.agNotifyOnReset"
   private let agNotifiedResetKey = "OCQuota.agLastNotifiedResetAt"
+
+  var menuBarTitle: String {
+    if snapshot.errorMessage != nil || snapshot.limit <= 0 {
+      return snapshot.title
+    }
+    let base: String
+    switch menuBarDisplayMode {
+    case .full:
+      base = snapshot.title
+    case .compact:
+      base = "OC \(snapshot.remainingPercent)%"
+    case .withAntigravity:
+      let agSuffix: String
+      if agStatus.isResetDue {
+        agSuffix = " · AG ✓"
+      } else if let resetAt = agStatus.resetAt {
+        let secs = max(0, Int(resetAt.timeIntervalSinceNow))
+        let hrs = secs / 3600
+        let mins = (secs % 3600) / 60
+        agSuffix = hrs > 0 ? " · AG \(hrs)h" : " · AG \(max(1, mins))m"
+      } else {
+        agSuffix = ""
+      }
+      base = "OC \(snapshot.remainingPercent)%\(agSuffix)"
+    }
+    return base
+  }
 
   init() {
     let defaults = UserDefaults.standard
@@ -884,6 +1055,9 @@ final class UsageStore: ObservableObject {
     let savedOnTop = defaults.bool(forKey: onTopKey)
     let savedCompact = defaults.bool(forKey: compactKey)
     let savedTheme = defaults.string(forKey: themeKey).flatMap(WidgetTheme.init(rawValue:)) ?? .glassRing
+    let savedOpacity = defaults.object(forKey: opacityKey) != nil ? defaults.double(forKey: opacityKey) : 1.0
+    let savedMenuMode = defaults.string(forKey: menuModeKey).flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .full
+    let savedLowCtxNotify = defaults.object(forKey: lowCtxNotifyKey) != nil ? defaults.bool(forKey: lowCtxNotifyKey) : true
 
     let savedAGModel = defaults.string(forKey: agModelKey) ?? "Gemini 4 Neon"
     let savedAGResetTs = defaults.double(forKey: agResetKey)
@@ -895,6 +1069,10 @@ final class UsageStore: ObservableObject {
     self.widgetAlwaysOnTop = savedOnTop
     self.widgetCompact = savedCompact
     self.widgetTheme = savedTheme
+    self.widgetOpacity = max(0.5, min(1.0, savedOpacity))
+    self.menuBarDisplayMode = savedMenuMode
+    self.notifyLowContext = savedLowCtxNotify
+    self.launchAtLogin = SMAppService.mainApp.status == .enabled
 
     self.agSelectedModel = savedAGModel
     self.agManualResetAt = savedAGReset
@@ -1100,6 +1278,62 @@ final class UsageStore: ObservableObject {
     setWidgetTheme(widgetTheme.next())
   }
 
+  func setWidgetOpacity(_ opacity: Double) {
+    widgetOpacity = max(0.5, min(1.0, opacity))
+    UserDefaults.standard.set(widgetOpacity, forKey: opacityKey)
+    widgetController?.applySettings()
+  }
+
+  func setMenuBarDisplayMode(_ mode: MenuBarDisplayMode) {
+    menuBarDisplayMode = mode
+    UserDefaults.standard.set(mode.rawValue, forKey: menuModeKey)
+  }
+
+  func toggleNotifyLowContext() {
+    notifyLowContext.toggle()
+    UserDefaults.standard.set(notifyLowContext, forKey: lowCtxNotifyKey)
+  }
+
+  func toggleLaunchAtLogin() {
+    do {
+      if SMAppService.mainApp.status == .enabled {
+        try SMAppService.mainApp.unregister()
+      } else {
+        try SMAppService.mainApp.register()
+      }
+    } catch {
+      // Ignore if running outside signed app bundle
+    }
+    launchAtLogin = SMAppService.mainApp.status == .enabled
+  }
+
+  func copyCompactCommand() {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString("/compact", forType: .string)
+    copiedCompact = true
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(1.8))
+      self?.copiedCompact = false
+    }
+  }
+
+  private func checkLowContextAlert(_ snap: UsageSnapshot) {
+    guard notifyLowContext, snap.limit > 0, let sid = snap.sessionID else { return }
+    if snap.remainingPercent > 25 {
+      if lastLowContextNotifiedSessionID == sid {
+        lastLowContextNotifiedSessionID = nil
+      }
+      return
+    }
+    if snap.remainingPercent <= 15 && lastLowContextNotifiedSessionID != sid {
+      lastLowContextNotifiedSessionID = sid
+      sendMacNotification(
+        title: "OCQuota · Context ใกล้เต็ม (\(snap.remainingPercent)%)",
+        body: "Session \"\(snap.sessionName)\" เหลือ \(ContextMath.compactCount(snap.remaining)) tokens แนะนำใช้ /compact"
+      )
+    }
+  }
+
   func selectSession(_ sessionID: String?) {
     selectedSessionID = sessionID
     refresh(force: true)
@@ -1119,6 +1353,7 @@ final class UsageStore: ObservableObject {
       guard let self, self.refreshGeneration == gen else { return }
       self.snapshot = loaded
       self.evaluateAntigravityStatus()
+      self.checkLowContextAlert(loaded)
       self.isRefreshing = false
       self.widgetController?.applySettings()
     }

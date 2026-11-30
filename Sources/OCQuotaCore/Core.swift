@@ -85,6 +85,13 @@ public enum ContextMath {
     return Int((ratio * 100.0).rounded())
   }
 
+  public static func cacheHitPercent(tokens: TokenUsage) -> Int? {
+    let prompt = tokens.promptTokens
+    guard prompt > 0 else { return nil }
+    let ratio = Double(tokens.cache.read) / Double(prompt)
+    return max(0, min(100, Int((ratio * 100.0).rounded())))
+  }
+
   public static func menuTitle(_ remaining: Int) -> String {
     compactCount(remaining)
   }

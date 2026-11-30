@@ -57,7 +57,21 @@ let tokens = TokenUsage(
 expect("used sums prompt tokens", ContextMath.used(tokens: tokens), 53_591)
 expect("remaining subtracts prompt tokens", ContextMath.remaining(contextLimit: 200_000, tokens: tokens), 146_409)
 expect("remainingPercent rounds properly", ContextMath.remainingPercent(remaining: 146_409, limit: 200_000), 73)
+expect("cacheHitPercent calculates cache read ratio", ContextMath.cacheHitPercent(tokens: tokens), 98)
 expect("compactCount formats millions", ContextMath.compactCount(4_884_646), "4.9M")
+
+let weeklySample = SnapshotBuilder.makeWeeklyActivityPoints(
+  entries: [
+    SessionStatsActivityEntry(date: "2026-11-27", steps: 95),
+    SessionStatsActivityEntry(date: "2026-11-25", steps: 12),
+  ],
+  now: fixedNow,
+  timeZone: bkk
+)
+expect("weeklyActivity always produces 7 days", weeklySample.count, 7)
+expect("weeklyActivity last day is today with 95 steps", weeklySample.last?.steps, 95)
+expect("weeklyActivity marks last day isToday", weeklySample.last?.isToday, true)
+expect("weeklyActivity pads missing day with 0", weeklySample[5].steps, 0)
 expect(
   "reset countdown formats hours and minutes",
   ContextMath.formatResetCountdown(until: fixedNow.addingTimeInterval(2 * 3600 + 15 * 60), now: fixedNow, timeZone: bkk),
