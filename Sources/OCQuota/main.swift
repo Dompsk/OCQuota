@@ -27,18 +27,25 @@ enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
   }
 }
 
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  let store = UsageStore()
+  private var menuBarController: MenuBarController?
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    NSApp.setActivationPolicy(.accessory)
+    menuBarController = MenuBarController(store: store)
+  }
+}
+
 @main
 struct OCQuotaApp: App {
-  @StateObject private var store = UsageStore()
+  @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
   var body: some Scene {
-    MenuBarExtra {
-      QuotaPopoverView(store: store)
-    } label: {
-      Text(store.menuBarTitle)
-        .monospacedDigit()
+    Settings {
+      EmptyView()
     }
-    .menuBarExtraStyle(.window)
   }
 }
 
@@ -93,6 +100,12 @@ struct QuotaPopoverView: View {
         .font(.headline)
       statusBadge
       Spacer()
+      if store.menuDropdownPinned {
+        Image(systemName: "pin.fill")
+          .font(.caption2)
+          .foregroundStyle(.orange)
+          .help("ปักเปิดค้างอยู่ (คลิกที่แถบเมนูหรือนอกหน้าต่างเพื่อปิด)")
+      }
       if store.isRefreshing {
         ProgressView()
           .controlSize(.small)
@@ -994,6 +1007,8 @@ final class UsageStore: ObservableObject {
   @Published var notchExpanded: Bool = false
   @Published var notchPinnedOpen: Bool = false
   @Published var islandAlignLeading: Bool = false
+  @Published var menuDropdownShown: Bool = false
+  @Published var menuDropdownPinned: Bool = false
   @Published var menuBarDisplayMode: MenuBarDisplayMode
   @Published var notifyLowContext: Bool
   @Published private(set) var launchAtLogin: Bool
