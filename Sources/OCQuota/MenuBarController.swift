@@ -60,7 +60,7 @@ final class MenuBarController: NSObject {
   private let expandedPanelHeight: CGFloat = 576
   private let compactPanelHeight: CGFloat = 258
   private var currentPanelHeight: CGFloat {
-    store.menuDropdownCompact ? compactPanelHeight : expandedPanelHeight
+    (store.menuDropdownCompact && !store.showSettings) ? compactPanelHeight : expandedPanelHeight
   }
 
   init(store: UsageStore) {
@@ -115,6 +115,7 @@ final class MenuBarController: NSObject {
   private func handleButtonHover(_ hovering: Bool) {
     hoverOverButton = hovering
     if hovering {
+      guard store.menuHoverToOpen else { return }
       closeWorkItem?.cancel()
       expandDropdown(activatePanel: false)
     } else {
@@ -313,7 +314,7 @@ struct MenuBarDropdownWrapperView: View {
 
         QuotaPopoverView(store: store)
       }
-      .frame(width: store.menuDropdownCompact ? 344 : 382)
+      .frame(width: (store.menuDropdownCompact && !store.showSettings) ? 344 : 382)
       .fixedSize(horizontal: false, vertical: true)
       .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
       .overlay(
@@ -337,6 +338,7 @@ struct MenuBarDropdownWrapperView: View {
       .opacity(shown ? 1.0 : 0.0)
       .animation(.spring(response: 0.34, dampingFraction: 0.72), value: shown)
       .animation(.spring(response: 0.32, dampingFraction: 0.76), value: store.menuDropdownCompact)
+      .animation(.spring(response: 0.30, dampingFraction: 0.78), value: store.showSettings)
 
       Spacer(minLength: 0)
     }

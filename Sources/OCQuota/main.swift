@@ -59,10 +59,17 @@ struct QuotaPopoverView: View {
   private var snap: UsageSnapshot { store.snapshot }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: store.menuDropdownCompact ? 9 : 11) {
+    let isCompactNow = store.menuDropdownCompact && !store.showSettings
+    VStack(alignment: .leading, spacing: isCompactNow ? 9 : 11) {
       headerSection
 
-      if store.menuDropdownCompact {
+      if store.showSettings {
+        ScrollView(.vertical, showsIndicators: false) {
+          settingsContent
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 416)
+      } else if store.menuDropdownCompact {
         compactDropdownContent
       } else {
         Picker("", selection: $store.selectedTab) {
@@ -96,8 +103,262 @@ struct QuotaPopoverView: View {
       Divider()
       footerSection
     }
-    .padding(store.menuDropdownCompact ? 12 : 14)
-    .frame(width: store.menuDropdownCompact ? 344 : 382)
+    .padding(isCompactNow ? 12 : 14)
+    .frame(width: isCompactNow ? 344 : 382)
+  }
+
+  // MARK: - Settings View
+
+  private var settingsContent: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      // Section 1: Menu Bar & Popover
+      settingsCard(title: "แถบเมนู & หน้าต่าง", icon: "menubar.rectangle") {
+        HStack {
+          Text("รูปแบบแถบเมนู")
+            .font(.caption)
+          Spacer()
+          Picker("", selection: $store.menuBarDisplayMode) {
+            ForEach(MenuBarDisplayMode.allCases) { mode in
+              Text(mode.label).tag(mode)
+            }
+          }
+          .labelsHidden()
+          .pickerStyle(.menu)
+          .controlSize(.small)
+          .frame(maxWidth: 185)
+          .onChange(of: store.menuBarDisplayMode) { _, newValue in
+            store.setMenuBarDisplayMode(newValue)
+          }
+        }
+
+        Toggle(isOn: $store.menuHoverToOpen) {
+          Text("ชี้เมาส์บนแถบเมนูเพื่อเปิดอัตโนมัติ")
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.menuHoverToOpen) { _, newValue in
+          store.setMenuHoverToOpen(newValue)
+        }
+
+        Toggle(isOn: $store.menuDropdownCompact) {
+          Text("แสดงหน้าต่างแถบเมนูแบบย่อ")
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.menuDropdownCompact) { _, newValue in
+          store.setMenuDropdownCompact(newValue)
+        }
+
+        HStack {
+          Text("รีเฟรชอัตโนมัติทุก")
+            .font(.caption)
+          Spacer()
+          Picker("", selection: $store.refreshIntervalSeconds) {
+            Text("10 วินาที").tag(10)
+            Text("20 วินาที").tag(20)
+            Text("60 วินาที").tag(60)
+          }
+          .labelsHidden()
+          .pickerStyle(.segmented)
+          .controlSize(.small)
+          .frame(width: 180)
+          .onChange(of: store.refreshIntervalSeconds) { _, newValue in
+            store.setRefreshInterval(newValue)
+          }
+        }
+      }
+
+      // Section 2: Desktop Widget
+      settingsCard(title: "วิดเจ็ตบนหน้าจอ", icon: "macwindow") {
+        Toggle(isOn: $store.widgetVisible) {
+          Text("แสดงวิดเจ็ต")
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.widgetVisible) { _, newValue in
+          store.setWidgetVisible(newValue)
+        }
+
+        VStack(alignment: .leading, spacing: 5) {
+          Text("สไตล์วิดเจ็ต")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+          HStack(spacing: 5) {
+            ForEach(WidgetTheme.allCases) { theme in
+              let isSelected = store.widgetTheme == theme
+              Button {
+                store.setWidgetTheme(theme)
+              } label: {
+                Text(theme.shortName)
+                  .font(.caption2.weight(isSelected ? .bold : .medium))
+                  .foregroundStyle(isSelected ? .white : .primary)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 5)
+                  .background(
+                    isSelected ? Color.accentColor : Color.primary.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 6)
+                  )
+              }
+              .buttonStyle(BouncyButtonStyle())
+            }
+          }
+        }
+
+        VStack(alignment: .leading, spacing: 3) {
+          HStack {
+            Text("ความโปร่งใสวิดเจ็ต")
+              .font(.caption)
+            Spacer()
+            Text("\(Int((store.widgetOpacity * 100).rounded()))%")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
+          }
+          Slider(value: $store.widgetOpacity, in: 0.55...1.0, step: 0.05)
+            .controlSize(.small)
+            .onChange(of: store.widgetOpacity) { _, newValue in
+              store.setWidgetOpacity(newValue)
+            }
+        }
+
+        if store.widgetTheme != .notchIsland {
+          Toggle(isOn: $store.widgetAlwaysOnTop) {
+            Text("ให้วิดเจ็ตลอยทับหน้าต่างอื่น")
+              .font(.caption)
+          }
+          .toggleStyle(.switch)
+          .controlSize(.mini)
+          .onChange(of: store.widgetAlwaysOnTop) { _, newValue in
+            store.setWidgetAlwaysOnTop(newValue)
+          }
+
+          Toggle(isOn: $store.widgetCompact) {
+            Text("ย่อขนาดวิดเจ็ต")
+              .font(.caption)
+          }
+          .toggleStyle(.switch)
+          .controlSize(.mini)
+          .onChange(of: store.widgetCompact) { _, newValue in
+            store.setWidgetCompact(newValue)
+          }
+        }
+
+        HStack {
+          Spacer()
+          Button("รีเซ็ตตำแหน่งวิดเจ็ต") {
+            store.resetWidgetPosition()
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.mini)
+        }
+      }
+
+      // Section 3: Notifications
+      settingsCard(title: "การแจ้งเตือน", icon: "bell.badge") {
+        Toggle(isOn: $store.notifyLowContext) {
+          Text("แจ้งเตือนเมื่อ Context ใกล้เต็ม")
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.notifyLowContext) { _, newValue in
+          store.setNotifyLowContext(newValue)
+        }
+
+        if store.notifyLowContext {
+          HStack {
+            Text("เตือนเมื่อเหลือต่ำกว่า")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            Spacer()
+            Picker("", selection: $store.lowContextThresholdPercent) {
+              Text("10%").tag(10)
+              Text("15%").tag(15)
+              Text("20%").tag(20)
+              Text("30%").tag(30)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.mini)
+            .frame(width: 170)
+            .onChange(of: store.lowContextThresholdPercent) { _, newValue in
+              store.setLowContextThreshold(newValue)
+            }
+          }
+        }
+
+        Toggle(isOn: $store.agNotifyOnReset) {
+          Text("แจ้งเตือนเมื่อ Antigravity ครบเวลารีเซ็ต")
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.agNotifyOnReset) { _, newValue in
+          store.persistAntigravityNotify(newValue)
+        }
+
+        HStack {
+          Spacer()
+          Button("ทดสอบแจ้งเตือน") {
+            store.sendTestNotification()
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.mini)
+        }
+      }
+
+      // Section 4: System
+      settingsCard(title: "ระบบ", icon: "gearshape.2") {
+        Toggle(isOn: Binding(
+          get: { store.launchAtLogin },
+          set: { _ in store.toggleLaunchAtLogin() }
+        )) {
+          Text("เปิดอัตโนมัติตอนเปิดเครื่อง")
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+
+        HStack(spacing: 8) {
+          Button("รีสตาร์ทแอป") {
+            store.restartApp()
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+
+          Button("คืนค่าเริ่มต้น") {
+            store.resetAllSettings()
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+
+          Spacer()
+
+          Text("v2.5")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  private func settingsCard<Content: View>(
+    title: String,
+    icon: String,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Label(title, systemImage: icon)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+      content()
+    }
+    .padding(10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
   }
 
   private var compactDropdownContent: some View {
@@ -197,10 +458,30 @@ struct QuotaPopoverView: View {
   // MARK: - Header
 
   private var headerSection: some View {
-    HStack(alignment: .center, spacing: 8) {
-      Text("OCQuota")
-        .font(.headline)
-      statusBadge
+    HStack(alignment: .center, spacing: 7) {
+      if store.showSettings {
+        Button {
+          store.toggleSettings()
+        } label: {
+          HStack(spacing: 3) {
+            Image(systemName: "chevron.left")
+              .font(.caption.weight(.semibold))
+            Text("กลับ")
+              .font(.caption.weight(.semibold))
+          }
+          .padding(.horizontal, 6)
+          .padding(.vertical, 3)
+          .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(BouncyButtonStyle())
+
+        Text("ตั้งค่า")
+          .font(.headline)
+      } else {
+        Text("OCQuota")
+          .font(.headline)
+        statusBadge
+      }
       Spacer()
       if store.menuDropdownPinned {
         Image(systemName: "pin.fill")
@@ -208,27 +489,43 @@ struct QuotaPopoverView: View {
           .foregroundStyle(.orange)
           .help("ปักเปิดค้างอยู่ (คลิกที่แถบเมนูหรือนอกหน้าต่างเพื่อปิด)")
       }
-      if store.isRefreshing {
-        ProgressView()
-          .controlSize(.small)
-          .scaleEffect(0.75)
-      } else {
-        Text("อัปเดต \(timeString(snap.updatedAt))")
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-          .monospacedDigit()
+      if !store.showSettings {
+        if store.isRefreshing {
+          ProgressView()
+            .controlSize(.small)
+            .scaleEffect(0.75)
+        } else {
+          Text("อัปเดต \(timeString(snap.updatedAt))")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        Button {
+          store.toggleMenuDropdownCompact()
+        } label: {
+          Image(systemName: store.menuDropdownCompact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(4)
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(BouncyButtonStyle())
+        .help(store.menuDropdownCompact ? "ขยายหน้าต่างเต็ม" : "ย่อหน้าต่างให้กะทัดรัด")
       }
       Button {
-        store.toggleMenuDropdownCompact()
+        store.toggleSettings()
       } label: {
-        Image(systemName: store.menuDropdownCompact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
-          .font(.system(size: 10, weight: .semibold))
-          .foregroundStyle(.secondary)
+        Image(systemName: "gearshape.fill")
+          .font(.system(size: 10.5, weight: .semibold))
+          .foregroundStyle(store.showSettings ? Color.accentColor : .secondary)
           .padding(4)
-          .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+          .background(
+            store.showSettings ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 5)
+          )
       }
       .buttonStyle(BouncyButtonStyle())
-      .help(store.menuDropdownCompact ? "ขยายหน้าต่างเต็ม" : "ย่อหน้าต่างให้กะทัดรัด")
+      .help("ตั้งค่า OCQuota")
     }
   }
 
@@ -1123,6 +1420,10 @@ final class UsageStore: ObservableObject {
   @Published var menuDropdownShown: Bool = false
   @Published var menuDropdownPinned: Bool = false
   @Published var menuDropdownCompact: Bool
+  @Published var menuHoverToOpen: Bool
+  @Published var showSettings: Bool = false
+  @Published var refreshIntervalSeconds: Int
+  @Published var lowContextThresholdPercent: Int
   var onMenuDropdownSizeChanged: (() -> Void)?
   @Published var menuBarDisplayMode: MenuBarDisplayMode
   @Published var notifyLowContext: Bool
@@ -1151,6 +1452,9 @@ final class UsageStore: ObservableObject {
   private let notchPromoAppliedKey = "OCQuota.v21NotchActivated"
   private let opacityKey = "OCQuota.widgetOpacity"
   private let menuDropdownCompactKey = "OCQuota.menuDropdownCompact"
+  private let menuHoverKey = "OCQuota.menuHoverToOpen"
+  private let refreshIntervalKey = "OCQuota.refreshIntervalSeconds"
+  private let lowCtxThresholdKey = "OCQuota.lowContextThresholdPercent"
   private let menuModeKey = "OCQuota.menuBarDisplayMode"
   private let lowCtxNotifyKey = "OCQuota.notifyLowContext"
   private let agModelKey = "OCQuota.agSelectedModel"
@@ -1202,6 +1506,9 @@ final class UsageStore: ObservableObject {
     let savedOpacity = defaults.object(forKey: opacityKey) != nil ? defaults.double(forKey: opacityKey) : 1.0
     let savedMenuMode = defaults.string(forKey: menuModeKey).flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .full
     let savedLowCtxNotify = defaults.object(forKey: lowCtxNotifyKey) != nil ? defaults.bool(forKey: lowCtxNotifyKey) : true
+    let savedMenuHover = defaults.object(forKey: menuHoverKey) != nil ? defaults.bool(forKey: menuHoverKey) : true
+    let savedRefreshInterval = defaults.object(forKey: refreshIntervalKey) != nil ? defaults.integer(forKey: refreshIntervalKey) : 20
+    let savedLowCtxThreshold = defaults.object(forKey: lowCtxThresholdKey) != nil ? defaults.integer(forKey: lowCtxThresholdKey) : 15
 
     let savedAGModel = defaults.string(forKey: agModelKey) ?? "Gemini 4 Neon"
     let savedAGResetTs = defaults.double(forKey: agResetKey)
@@ -1215,6 +1522,9 @@ final class UsageStore: ObservableObject {
     self.widgetTheme = savedTheme
     self.widgetOpacity = max(0.5, min(1.0, savedOpacity))
     self.menuDropdownCompact = defaults.bool(forKey: menuDropdownCompactKey)
+    self.menuHoverToOpen = savedMenuHover
+    self.refreshIntervalSeconds = [10, 20, 60].contains(savedRefreshInterval) ? savedRefreshInterval : 20
+    self.lowContextThresholdPercent = [10, 15, 20, 30].contains(savedLowCtxThreshold) ? savedLowCtxThreshold : 15
     self.menuBarDisplayMode = savedMenuMode
     self.notifyLowContext = savedLowCtxNotify
     self.launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -1259,11 +1569,12 @@ final class UsageStore: ObservableObject {
         tick += 1
         self.evaluateAntigravityStatus()
         let fp = LocalOpenCodeStateReader.stateFingerprint()
+        let maxTicks = max(5, self.refreshIntervalSeconds / 2)
         if fp != self.lastStateFingerprint {
           self.lastStateFingerprint = fp
           self.refresh(force: true)
           tick = 0
-        } else if tick >= 10 {
+        } else if tick >= maxTicks {
           tick = 0
           self.refresh()
         }
@@ -1390,8 +1701,12 @@ final class UsageStore: ObservableObject {
   }
 
   func toggleWidgetAlwaysOnTop() {
-    widgetAlwaysOnTop.toggle()
-    UserDefaults.standard.set(widgetAlwaysOnTop, forKey: onTopKey)
+    setWidgetAlwaysOnTop(!widgetAlwaysOnTop)
+  }
+
+  func setWidgetAlwaysOnTop(_ onTop: Bool) {
+    widgetAlwaysOnTop = onTop
+    UserDefaults.standard.set(onTop, forKey: onTopKey)
     if !widgetVisible {
       setWidgetVisible(true)
     } else {
@@ -1400,19 +1715,81 @@ final class UsageStore: ObservableObject {
   }
 
   func toggleWidgetCompact() {
-    widgetCompact.toggle()
-    UserDefaults.standard.set(widgetCompact, forKey: compactKey)
+    setWidgetCompact(!widgetCompact)
+  }
+
+  func setWidgetCompact(_ compact: Bool) {
+    widgetCompact = compact
+    UserDefaults.standard.set(compact, forKey: compactKey)
     DispatchQueue.main.async { [weak self] in
       self?.widgetController?.applySettings()
     }
   }
 
+  func resetWidgetPosition() {
+    widgetController?.resetPosition()
+  }
+
   func toggleMenuDropdownCompact() {
-    menuDropdownCompact.toggle()
-    UserDefaults.standard.set(menuDropdownCompact, forKey: menuDropdownCompactKey)
+    setMenuDropdownCompact(!menuDropdownCompact)
+  }
+
+  func setMenuDropdownCompact(_ compact: Bool) {
+    menuDropdownCompact = compact
+    UserDefaults.standard.set(compact, forKey: menuDropdownCompactKey)
     DispatchQueue.main.async { [weak self] in
       self?.onMenuDropdownSizeChanged?()
     }
+  }
+
+  func toggleSettings() {
+    showSettings.toggle()
+    DispatchQueue.main.async { [weak self] in
+      self?.onMenuDropdownSizeChanged?()
+    }
+  }
+
+  func setMenuHoverToOpen(_ enabled: Bool) {
+    menuHoverToOpen = enabled
+    UserDefaults.standard.set(enabled, forKey: menuHoverKey)
+  }
+
+  func setRefreshInterval(_ seconds: Int) {
+    refreshIntervalSeconds = seconds
+    UserDefaults.standard.set(seconds, forKey: refreshIntervalKey)
+  }
+
+  func setLowContextThreshold(_ percent: Int) {
+    lowContextThresholdPercent = percent
+    UserDefaults.standard.set(percent, forKey: lowCtxThresholdKey)
+  }
+
+  func setNotifyLowContext(_ enabled: Bool) {
+    notifyLowContext = enabled
+    UserDefaults.standard.set(enabled, forKey: lowCtxNotifyKey)
+  }
+
+  func sendTestNotification() {
+    sendMacNotification(
+      title: "OCQuota · ทดสอบการแจ้งเตือน",
+      body: "ระบบแจ้งเตือนพร้อมใช้งานแล้ว (Context < \(lowContextThresholdPercent)% และ Antigravity Reset)"
+    )
+  }
+
+  func resetAllSettings() {
+    setMenuBarDisplayMode(.full)
+    setMenuHoverToOpen(true)
+    setMenuDropdownCompact(false)
+    setRefreshInterval(20)
+    setWidgetTheme(.notchIsland)
+    setWidgetOpacity(1.0)
+    setWidgetAlwaysOnTop(false)
+    setWidgetCompact(false)
+    setNotifyLowContext(true)
+    setLowContextThreshold(15)
+    persistAntigravityNotify(true)
+    agNotifyOnReset = true
+    resetWidgetPosition()
   }
 
   func setWidgetTheme(_ theme: WidgetTheme) {
@@ -1506,13 +1883,14 @@ final class UsageStore: ObservableObject {
 
   private func checkLowContextAlert(_ snap: UsageSnapshot) {
     guard notifyLowContext, snap.limit > 0, let sid = snap.sessionID else { return }
-    if snap.remainingPercent > 25 {
+    let threshold = lowContextThresholdPercent
+    if snap.remainingPercent > threshold + 10 {
       if lastLowContextNotifiedSessionID == sid {
         lastLowContextNotifiedSessionID = nil
       }
       return
     }
-    if snap.remainingPercent <= 15 && lastLowContextNotifiedSessionID != sid {
+    if snap.remainingPercent <= threshold && lastLowContextNotifiedSessionID != sid {
       lastLowContextNotifiedSessionID = sid
       sendMacNotification(
         title: "OCQuota · Context ใกล้เต็ม (\(snap.remainingPercent)%)",

@@ -153,6 +153,20 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
     panel?.orderOut(nil)
   }
 
+  func resetPosition() {
+    let defaults = UserDefaults.standard
+    defaults.removeObject(forKey: xKey)
+    defaults.removeObject(forKey: yKey)
+    defaults.removeObject(forKey: islandRightXKey)
+    defaults.removeObject(forKey: islandTopYKey)
+    guard let panel else { return }
+    if store.widgetTheme == .notchIsland {
+      positionIslandPanel(panel, expanded: store.notchExpanded)
+    } else {
+      restoreOrDefaultOrigin(for: panel)
+    }
+  }
+
   func applySettings() {
     guard let panel else { return }
     collapseWorkItem?.cancel()
