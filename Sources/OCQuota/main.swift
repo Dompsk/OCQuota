@@ -54,16 +54,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       controller?.resizeDropdownForCurrentMode()
     }
   }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    // Never open a blank default window when re-launching OCQuota.app
+    return false
+  }
 }
 
 @main
-struct OCQuotaApp: App {
-  @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+@MainActor
+enum OCQuotaMain {
+  private static var appDelegate: AppDelegate?
 
-  var body: some Scene {
-    Settings {
-      EmptyView()
-    }
+  static func main() {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    appDelegate = delegate
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
   }
 }
 
