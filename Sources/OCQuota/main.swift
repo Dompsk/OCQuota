@@ -419,7 +419,7 @@ struct QuotaPopoverView: View {
 
           Spacer()
 
-          Text("v2.8 · Monochrome")
+          Text("v2.9 · Notch Unfurl")
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
@@ -1544,6 +1544,8 @@ final class UsageStore: ObservableObject {
   @Published var notchPinnedOpen: Bool = false
   @Published var islandAlignLeading: Bool = false
   @Published var menuDropdownShown: Bool = false
+  @Published var menuContentRevealed: Bool = false
+  @Published var menuAnchorWidth: CGFloat = 124
   @Published var menuDropdownPinned: Bool = false
   @Published var menuDropdownCompact: Bool
   @Published var menuHoverToOpen: Bool

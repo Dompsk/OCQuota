@@ -12,7 +12,6 @@ final class StatusBarHoverView: NSView {
   private var trackingArea: NSTrackingArea?
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    // Pass clicks straight through to NSStatusBarButton underneath
     return nil
   }
 
@@ -42,6 +41,50 @@ final class StatusBarHoverView: NSView {
   }
 }
 
+/// Iconic boring.notch drop silhouette: flat top flush with the menu bar,
+/// concave top ears curving smoothly into the menu bar, rounded bottom corners.
+struct DropNotchShape: Shape {
+  var topEarRadius: CGFloat
+  var bottomCornerRadius: CGFloat
+
+  var animatableData: AnimatablePair<CGFloat, CGFloat> {
+    get { AnimatablePair(topEarRadius, bottomCornerRadius) }
+    set {
+      topEarRadius = newValue.first
+      bottomCornerRadius = newValue.second
+    }
+  }
+
+  func path(in rect: CGRect) -> Path {
+    let ear = max(0, min(topEarRadius, rect.width / 6, rect.height / 2))
+    let bot = max(0, min(bottomCornerRadius, (rect.width - ear * 2) / 2, max(0, rect.height - ear)))
+    var p = Path()
+
+    p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+    p.addQuadCurve(
+      to: CGPoint(x: rect.minX + ear, y: rect.minY + ear),
+      control: CGPoint(x: rect.minX + ear, y: rect.minY)
+    )
+    p.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - bot))
+    p.addQuadCurve(
+      to: CGPoint(x: rect.minX + ear + bot, y: rect.maxY),
+      control: CGPoint(x: rect.minX + ear, y: rect.maxY)
+    )
+    p.addLine(to: CGPoint(x: rect.maxX - ear - bot, y: rect.maxY))
+    p.addQuadCurve(
+      to: CGPoint(x: rect.maxX - ear, y: rect.maxY - bot),
+      control: CGPoint(x: rect.maxX - ear, y: rect.maxY)
+    )
+    p.addLine(to: CGPoint(x: rect.maxX - ear, y: rect.minY + ear))
+    p.addQuadCurve(
+      to: CGPoint(x: rect.maxX, y: rect.minY),
+      control: CGPoint(x: rect.maxX - ear, y: rect.minY)
+    )
+    p.closeSubpath()
+    return p
+  }
+}
+
 @MainActor
 final class MenuBarController: NSObject {
   private let store: UsageStore
@@ -52,13 +95,16 @@ final class MenuBarController: NSObject {
   private var hoverOverButton = false
   private var hoverOverPanel = false
   private var closeWorkItem: DispatchWorkItem?
+  private var openAnimWorkItem: DispatchWorkItem?
+  private var contentRevealWorkItem: DispatchWorkItem?
   private var hidePanelWorkItem: DispatchWorkItem?
   private var globalClickMonitor: Any?
   private var localClickMonitor: Any?
 
-  private let panelWidth: CGFloat = 424
-  private let expandedPanelHeight: CGFloat = 588
-  private let compactPanelHeight: CGFloat = 266
+  private let panelWidth: CGFloat = 446
+  private let expandedPanelHeight: CGFloat = 602
+  private let compactPanelHeight: CGFloat = 294
+
   private var currentPanelHeight: CGFloat {
     (store.menuDropdownCompact && !store.showSettings) ? compactPanelHeight : expandedPanelHeight
   }
@@ -139,14 +185,13 @@ final class MenuBarController: NSObject {
       guard let self else { return }
       guard !self.store.menuDropdownPinned, !self.hoverOverButton, !self.hoverOverPanel else { return }
       if self.hasOpenPopupMenu() {
-        // Re-check shortly if user currently has a dropdown Menu (e.g. Consoles/Session) open
         self.scheduleHoverCollapseIfNeeded()
         return
       }
       self.collapseDropdown()
     }
     closeWorkItem = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
   }
 
   private func hasOpenPopupMenu() -> Bool {
@@ -210,14 +255,16 @@ final class MenuBarController: NSObject {
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
     let buttonFrame = statusItem.button?.window?.frame
-      ?? NSRect(x: visible.maxX - 180, y: visible.maxY, width: 100, height: 24)
+      ?? NSRect(x: visible.maxX - 180, y: visible.maxY, width: 108, height: 24)
 
     let height = currentPanelHeight
     let rawX = buttonFrame.midX - panelWidth / 2
-    let clampedX = max(visible.minX + 8, min(rawX, visible.maxX - panelWidth - 8))
-    let topY = min(buttonFrame.minY, visible.maxY)
+    let clampedX = max(visible.minX + 4, min(rawX, visible.maxX - panelWidth - 4))
+    // Flush right against the bottom edge of the macOS menu bar so the notch emerges directly out of it!
+    let topY = min(buttonFrame.minY + 1, visible.maxY + 1)
     let originY = topY - height
 
+    store.menuAnchorWidth = max(96, buttonFrame.width + 20)
     panel.setFrame(
       NSRect(x: round(clampedX), y: round(originY), width: panelWidth, height: height),
       display: true,
@@ -228,35 +275,72 @@ final class MenuBarController: NSObject {
   private func expandDropdown(activatePanel: Bool) {
     closeWorkItem?.cancel()
     hidePanelWorkItem?.cancel()
+    openAnimWorkItem?.cancel()
+    contentRevealWorkItem?.cancel()
 
     let panel = ensurePanel()
+    let wasAlreadyShown = store.menuDropdownShown && panel.isVisible
+
     positionDropdown(panel)
+    installOutsideClickMonitor()
+
+    if wasAlreadyShown {
+      if activatePanel { panel.makeKey() }
+      return
+    }
+
+    // Ensure collapsed initial frame is laid out BEFORE triggering the spring unfurl
+    store.menuDropdownShown = false
+    store.menuContentRevealed = false
     panel.orderFront(nil)
     if activatePanel {
       panel.makeKey()
     }
-    installOutsideClickMonitor()
+    panel.contentView?.layoutSubtreeIfNeeded()
 
-    withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
-      store.menuDropdownShown = true
+    // Stage 1 (next frame, 16ms): Liquid spring unfurl of the black glass shell out of the menu bar
+    let openWork = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      withAnimation(.spring(response: 0.44, dampingFraction: 0.74, blendDuration: 0.1)) {
+        self.store.menuDropdownShown = true
+      }
     }
+    openAnimWorkItem = openWork
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: openWork)
+
+    // Stage 2 (+75ms): Crisp unblur + glide-in of inner content inside the expanding shell
+    let revealWork = DispatchWorkItem { [weak self] in
+      guard let self, self.store.menuDropdownShown else { return }
+      withAnimation(.spring(response: 0.36, dampingFraction: 0.80)) {
+        self.store.menuContentRevealed = true
+      }
+    }
+    contentRevealWorkItem = revealWork
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.085, execute: revealWork)
   }
 
   func collapseDropdown() {
     closeWorkItem?.cancel()
+    openAnimWorkItem?.cancel()
+    contentRevealWorkItem?.cancel()
     hidePanelWorkItem?.cancel()
     removeOutsideClickMonitor()
 
-    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+    // Stage 1: Quickly blur/fade content while shell smoothly retracts back into the menu bar
+    withAnimation(.easeIn(duration: 0.14)) {
+      store.menuContentRevealed = false
+    }
+    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
       store.menuDropdownShown = false
     }
 
+    // Hide hit-test panel once retract spring finishes
     let hideWork = DispatchWorkItem { [weak self] in
       guard let self, !self.store.menuDropdownShown else { return }
       self.dropdownPanel?.orderOut(nil)
     }
     hidePanelWorkItem = hideWork
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: hideWork)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.34, execute: hideWork)
   }
 
   private func installOutsideClickMonitor() {
@@ -271,7 +355,7 @@ final class MenuBarController: NSObject {
     }
     if localClickMonitor == nil {
       localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-        if event.keyCode == 53 { // Escape key closes dropdown
+        if event.keyCode == 53 {
           Task { @MainActor [weak self] in
             self?.store.menuDropdownPinned = false
             self?.collapseDropdown()
@@ -299,6 +383,7 @@ struct MenuBarDropdownWrapperView: View {
   @ObservedObject var store: UsageStore
 
   private var shown: Bool { store.menuDropdownShown }
+  private var revealed: Bool { store.menuContentRevealed }
 
   private var auraColor: Color {
     if store.snapshot.errorMessage != nil { return .red }
@@ -310,35 +395,53 @@ struct MenuBarDropdownWrapperView: View {
   }
 
   var body: some View {
-    let cornerRadius: CGFloat = 22
-    let cardWidth: CGFloat = (store.menuDropdownCompact && !store.showSettings) ? 356 : 388
+    let isCompactNow = store.menuDropdownCompact && !store.showSettings
     let isBlackGlass = store.popoverTheme == .blackGlass
 
+    let earOpen: CGFloat = 14
+    let earClosed: CGFloat = 7
+    let botOpen: CGFloat = 22
+    let botClosed: CGFloat = 10
+
+    let openContentWidth: CGFloat = isCompactNow ? 356 : 388
+    let openShellWidth: CGFloat = openContentWidth + earOpen * 2
+    let closedShellWidth: CGFloat = max(116, store.menuAnchorWidth)
+
+    let targetContentHeight: CGFloat = {
+      if store.showSettings { return 538 }
+      if isCompactNow { return 244 }
+      return 552
+    }()
+
+    let shellWidth: CGFloat = shown ? openShellWidth : closedShellWidth
+    let shellHeight: CGFloat = shown ? targetContentHeight : 10
+    let currentEar: CGFloat = shown ? earOpen : earClosed
+    let currentBot: CGFloat = shown ? botOpen : botClosed
+
     VStack(spacing: 0) {
-      ZStack {
-        // 1. Frosted blur layer
+      ZStack(alignment: .top) {
+        // 1. Frosted Glass base
         GlassBackground(material: .hudWindow)
 
-        // 2. Pure Obsidian Monochrome Black Glass (no colored neon aura)
+        // 2. Monochrome Obsidian Black Glass or Frosted Glass fill
         if isBlackGlass {
           LinearGradient(
             colors: [
-              Color.black.opacity(0.90),
-              Color(red: 0.02, green: 0.02, blue: 0.025).opacity(0.94),
+              Color.black.opacity(0.92),
+              Color(red: 0.02, green: 0.02, blue: 0.025).opacity(0.95),
             ],
             startPoint: .top,
             endPoint: .bottom
           )
           .allowsHitTesting(false)
 
-          // Crisp subtle white top-edge glass reflection only
           LinearGradient(
             colors: [
               Color.white.opacity(0.07),
               Color.clear,
             ],
             startPoint: .top,
-            endPoint: UnitPoint(x: 0.5, y: 0.20)
+            endPoint: UnitPoint(x: 0.5, y: 0.18)
           )
           .allowsHitTesting(false)
         } else {
@@ -350,14 +453,6 @@ struct MenuBarDropdownWrapperView: View {
             center: .topLeading,
             startRadius: 10,
             endRadius: 260
-          )
-          .allowsHitTesting(false)
-
-          RadialGradient(
-            colors: [Color.indigo.opacity(0.16), Color.clear],
-            center: .bottomTrailing,
-            startRadius: 10,
-            endRadius: 240
           )
           .allowsHitTesting(false)
 
@@ -373,45 +468,54 @@ struct MenuBarDropdownWrapperView: View {
           .allowsHitTesting(false)
         }
 
+        // 3. Inner UI Content (fades, unblurs, and glides in smoothly as shell unfolds)
         QuotaPopoverView(store: store)
+          .frame(width: openContentWidth)
+          .padding(.horizontal, earOpen)
+          .opacity(revealed ? 1.0 : 0.0)
+          .blur(radius: revealed ? 0.0 : 6.0)
+          .scaleEffect(revealed ? 1.0 : 0.94, anchor: .top)
+          .offset(y: revealed ? 0 : -10)
+          .allowsHitTesting(revealed)
       }
-      .frame(width: cardWidth)
-      .fixedSize(horizontal: false, vertical: true)
-      .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+      .frame(width: shellWidth, height: shellHeight, alignment: .top)
+      .clipShape(DropNotchShape(topEarRadius: currentEar, bottomCornerRadius: currentBot))
       .overlay(
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-          .strokeBorder(
+        DropNotchShape(topEarRadius: currentEar, bottomCornerRadius: currentBot)
+          .stroke(
             LinearGradient(
               colors: isBlackGlass
                 ? [
-                    Color.white.opacity(0.22),
-                    Color.white.opacity(0.08),
-                    Color.white.opacity(0.05),
+                    Color.clear,
+                    Color.white.opacity(shown ? 0.16 : 0.04),
+                    Color.white.opacity(shown ? 0.08 : 0.02),
                   ]
                 : [
-                    Color.white.opacity(0.46),
-                    Color.white.opacity(0.14),
-                    auraColor.opacity(0.20),
-                    Color.white.opacity(0.22),
+                    Color.clear,
+                    Color.white.opacity(shown ? 0.36 : 0.08),
+                    Color.white.opacity(shown ? 0.18 : 0.04),
                   ],
-              startPoint: .topLeading,
-              endPoint: .bottomTrailing
+              startPoint: .top,
+              endPoint: .bottom
             ),
-            lineWidth: isBlackGlass ? 0.9 : 1.1
+            lineWidth: isBlackGlass ? 0.85 : 1.0
           )
       )
-      .shadow(color: Color.black.opacity(isBlackGlass ? 0.68 : 0.48), radius: 22, x: 0, y: 12)
-      .scaleEffect(x: shown ? 1.0 : 0.88, y: shown ? 1.0 : 0.76, anchor: .top)
-      .offset(y: shown ? 6 : -14)
       .opacity(shown ? 1.0 : 0.0)
-      .animation(.spring(response: 0.34, dampingFraction: 0.72), value: shown)
-      .animation(.spring(response: 0.32, dampingFraction: 0.76), value: store.menuDropdownCompact)
-      .animation(.spring(response: 0.30, dampingFraction: 0.78), value: store.showSettings)
+      .shadow(
+        color: Color.black.opacity(shown ? (isBlackGlass ? 0.65 : 0.45) : 0.0),
+        radius: shown ? 20 : 2,
+        x: 0,
+        y: shown ? 10 : 0
+      )
+      .animation(.spring(response: 0.44, dampingFraction: 0.74), value: shown)
+      .animation(.spring(response: 0.36, dampingFraction: 0.78), value: revealed)
+      .animation(.spring(response: 0.34, dampingFraction: 0.76), value: store.menuDropdownCompact)
+      .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.showSettings)
       .preferredColorScheme(.dark)
 
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 12)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
   }
 }
