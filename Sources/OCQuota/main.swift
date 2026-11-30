@@ -993,6 +993,7 @@ final class UsageStore: ObservableObject {
   @Published var widgetHovered: Bool = false
   @Published var notchExpanded: Bool = false
   @Published var notchPinnedOpen: Bool = false
+  @Published var islandAlignLeading: Bool = false
   @Published var menuBarDisplayMode: MenuBarDisplayMode
   @Published var notifyLowContext: Bool
   @Published private(set) var launchAtLogin: Bool

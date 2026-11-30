@@ -12,7 +12,7 @@ enum WidgetTheme: String, CaseIterable, Identifiable {
 
   var displayName: String {
     switch self {
-    case .notchIsland: return "แบบ 1: Dynamic Notch (boring.notch)"
+    case .notchIsland: return "แบบ 1: Dynamic Island (ลอยอิสระ)"
     case .classic: return "แบบ 2: คลาสสิก (Classic)"
     case .glassRing: return "แบบ 3: วงแหวนกระจก (Glass)"
     case .neonHUD: return "แบบ 4: ดาร์กนีออน (Neon HUD)"
@@ -21,7 +21,7 @@ enum WidgetTheme: String, CaseIterable, Identifiable {
 
   var shortName: String {
     switch self {
-    case .notchIsland: return "Notch"
+    case .notchIsland: return "Island"
     case .classic: return "Classic"
     case .glassRing: return "Glass"
     case .neonHUD: return "Neon"
@@ -51,58 +51,6 @@ struct BouncyButtonStyle: ButtonStyle {
   }
 }
 
-// MARK: - Dynamic Notch Silhouette (Concave top ears + smooth bottom corners)
-
-struct NotchShape: Shape {
-  var topCornerRadius: CGFloat
-  var bottomCornerRadius: CGFloat
-
-  var animatableData: AnimatablePair<CGFloat, CGFloat> {
-    get { AnimatablePair(topCornerRadius, bottomCornerRadius) }
-    set {
-      topCornerRadius = newValue.first
-      bottomCornerRadius = newValue.second
-    }
-  }
-
-  func path(in rect: CGRect) -> Path {
-    let topR = min(topCornerRadius, rect.width / 6, rect.height / 2)
-    let botR = min(bottomCornerRadius, (rect.width - topR * 2) / 2, rect.height - topR)
-    var path = Path()
-
-    // Start at top-left outer tip
-    path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-    // Concave top-left ear curving inward-down
-    path.addQuadCurve(
-      to: CGPoint(x: rect.minX + topR, y: rect.minY + topR),
-      control: CGPoint(x: rect.minX + topR, y: rect.minY)
-    )
-    // Left vertical edge down to bottom-left corner
-    path.addLine(to: CGPoint(x: rect.minX + topR, y: rect.maxY - botR))
-    // Convex bottom-left rounded corner
-    path.addQuadCurve(
-      to: CGPoint(x: rect.minX + topR + botR, y: rect.maxY),
-      control: CGPoint(x: rect.minX + topR, y: rect.maxY)
-    )
-    // Bottom horizontal edge
-    path.addLine(to: CGPoint(x: rect.maxX - topR - botR, y: rect.maxY))
-    // Convex bottom-right rounded corner
-    path.addQuadCurve(
-      to: CGPoint(x: rect.maxX - topR, y: rect.maxY - botR),
-      control: CGPoint(x: rect.maxX - topR, y: rect.maxY)
-    )
-    // Right vertical edge up to top-right ear
-    path.addLine(to: CGPoint(x: rect.maxX - topR, y: rect.minY + topR))
-    // Concave top-right ear curving outward-up
-    path.addQuadCurve(
-      to: CGPoint(x: rect.maxX, y: rect.minY),
-      control: CGPoint(x: rect.maxX - topR, y: rect.minY)
-    )
-    path.closeSubpath()
-    return path
-  }
-}
-
 struct GlassBackground: NSViewRepresentable {
   let material: NSVisualEffectView.Material
 
@@ -125,23 +73,58 @@ struct GlassBackground: NSViewRepresentable {
   }
 }
 
-// MARK: - Widget & Notch Window Controller
+// MARK: - Always-Active Hover Tracking Container (works even when app is in background)
+
+final class HoverTrackingContainerView: NSView {
+  var onHoverChanged: ((Bool) -> Void)?
+  private var trackingArea: NSTrackingArea?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let existing = trackingArea {
+      removeTrackingArea(existing)
+    }
+    let area = NSTrackingArea(
+      rect: bounds,
+      options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+      owner: self,
+      userInfo: nil
+    )
+    addTrackingArea(area)
+    trackingArea = area
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    onHoverChanged?(true)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    onHoverChanged?(false)
+  }
+}
+
+// MARK: - Widget & Dynamic Island Window Controller
 
 @MainActor
 final class WidgetWindowController: NSObject, NSWindowDelegate {
   private var panel: NSPanel?
+  private var hostingController: NSHostingController<DesktopWidgetView>?
   private unowned let store: UsageStore
   private var collapseWorkItem: DispatchWorkItem?
+  private var isProgrammaticFrameChange = false
 
   private let xKey = "OCQuota.widgetOriginX"
   private let yKey = "OCQuota.widgetOriginY"
+  private let islandRightXKey = "OCQuota.islandAnchorRightX"
+  private let islandTopYKey = "OCQuota.islandAnchorTopY"
 
-  static let notchClosedWidth: CGFloat = 314
-  static let notchClosedHeight: CGFloat = 34
-  static let notchExpandedWidth: CGFloat = 456
-  static let notchExpandedHeight: CGFloat = 224
-  static let notchCanvasWidth: CGFloat = 480
-  static let notchCanvasHeight: CGFloat = 246
+  static let islandClosedWidth: CGFloat = 204
+  static let islandClosedHeight: CGFloat = 38
+  static let islandExpandedWidth: CGFloat = 432
+  static let islandExpandedHeight: CGFloat = 202
+  static let islandPad: CGFloat = 14
 
   init(store: UsageStore) {
     self.store = store
@@ -175,12 +158,12 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
     collapseWorkItem?.cancel()
 
     if store.widgetTheme == .notchIsland {
-      panel.isMovableByWindowBackground = false
+      panel.isMovableByWindowBackground = true
       panel.hasShadow = false
-      panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
-      panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-      panel.alphaValue = 1.0
-      positionNotchPanel(panel, expanded: store.notchExpanded)
+      panel.level = .floating
+      panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+      panel.alphaValue = CGFloat(store.widgetOpacity)
+      positionIslandPanel(panel, expanded: store.notchExpanded)
     } else {
       panel.isMovableByWindowBackground = true
       panel.hasShadow = true
@@ -195,38 +178,75 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
     collapseWorkItem?.cancel()
 
     if expanded {
-      // Immediately expand the transparent hit-test panel so the spring morph renders smoothly at 120fps
-      positionNotchPanel(panel, expanded: true)
-      withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) {
+      positionIslandPanel(panel, expanded: true)
+      withAnimation(.spring(response: 0.36, dampingFraction: 0.70)) {
         store.notchExpanded = true
       }
     } else {
-      // Spring-shrink the notch view first, then shrink the hit-test panel once animation settles
-      withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+      withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
         store.notchExpanded = false
       }
       let item = DispatchWorkItem { [weak self, weak panel] in
         guard let self, let panel, !self.store.notchExpanded, self.store.widgetTheme == .notchIsland else { return }
-        self.positionNotchPanel(panel, expanded: false)
+        self.positionIslandPanel(panel, expanded: false)
       }
       collapseWorkItem = item
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: item)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.34, execute: item)
     }
   }
 
-  private func positionNotchPanel(_ panel: NSPanel, expanded: Bool) {
-    guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-    let frame = screen.frame
-    let width = expanded ? Self.notchCanvasWidth : (Self.notchClosedWidth + 16)
-    let height = expanded ? Self.notchCanvasHeight : (Self.notchClosedHeight + 6)
-    let x = round(frame.midX - width / 2)
-    let y = frame.maxY - height
-    panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true, animate: false)
+  private func islandAnchorPoint() -> (rightX: CGFloat, topY: CGFloat, alignLeading: Bool) {
+    let defaults = UserDefaults.standard
+    let screen = NSScreen.main ?? NSScreen.screens.first
+    let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+    if defaults.object(forKey: islandRightXKey) != nil && defaults.object(forKey: islandTopYKey) != nil {
+      let rx = CGFloat(defaults.double(forKey: islandRightXKey))
+      let ty = CGFloat(defaults.double(forKey: islandTopYKey))
+      let checkPt = NSPoint(x: rx - 40, y: ty - 20)
+      if NSScreen.screens.contains(where: { $0.visibleFrame.contains(checkPt) }) {
+        let hostScreen = NSScreen.screens.first(where: { $0.visibleFrame.contains(checkPt) })?.visibleFrame ?? visible
+        let alignLeading = (rx - Self.islandClosedWidth / 2) < hostScreen.midX
+        return (rx, ty, alignLeading)
+      }
+    }
+
+    // Default: Top-right cleanly BELOW the menu bar so it NEVER overlaps boring.notch at top-center!
+    return (visible.maxX - 18, visible.maxY - 12, false)
+  }
+
+  private func positionIslandPanel(_ panel: NSPanel, expanded: Bool) {
+    let anchor = islandAnchorPoint()
+    store.islandAlignLeading = anchor.alignLeading
+
+    let screen = NSScreen.screens.first {
+      $0.visibleFrame.contains(NSPoint(x: anchor.rightX - 40, y: anchor.topY - 20))
+    } ?? NSScreen.main ?? NSScreen.screens.first
+    let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+    let targetW = (expanded ? Self.islandExpandedWidth : Self.islandClosedWidth) + Self.islandPad * 2
+    let targetH = (expanded ? Self.islandExpandedHeight : Self.islandClosedHeight) + Self.islandPad * 2
+
+    let rawX: CGFloat
+    if anchor.alignLeading {
+      let leftEdge = anchor.rightX - (Self.islandClosedWidth + Self.islandPad * 2)
+      rawX = leftEdge
+    } else {
+      rawX = anchor.rightX - targetW
+    }
+
+    let clampedX = max(visible.minX + 6, min(rawX, visible.maxX - targetW - 6))
+    let clampedTopY = max(visible.minY + targetH + 6, min(anchor.topY, visible.maxY - 4))
+    let originY = clampedTopY - targetH
+
+    isProgrammaticFrameChange = true
+    panel.setFrame(NSRect(x: round(clampedX), y: round(originY), width: targetW, height: targetH), display: true, animate: false)
+    isProgrammaticFrameChange = false
   }
 
   private func targetFloatingWidth() -> CGFloat {
     switch (store.widgetTheme, store.widgetCompact) {
-    case (.notchIsland, _): return Self.notchCanvasWidth
+    case (.notchIsland, _): return Self.islandExpandedWidth
     case (.classic, true): return 244
     case (.classic, false): return 296
     case (.glassRing, true): return 256
@@ -241,6 +261,25 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
     hosting.sizingOptions = [.intrinsicContentSize]
     hosting.view.wantsLayer = true
     hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
+    hosting.view.autoresizingMask = [.width, .height]
+    self.hostingController = hosting
+
+    let container = HoverTrackingContainerView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+    container.wantsLayer = true
+    container.layer?.backgroundColor = NSColor.clear.cgColor
+    hosting.view.frame = container.bounds
+    container.addSubview(hosting.view)
+
+    container.onHoverChanged = { [weak self] hovering in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        if self.store.widgetTheme == .notchIsland {
+          self.store.handleNotchHover(hovering)
+        } else {
+          self.store.setWidgetHovered(hovering)
+        }
+      }
+    }
 
     let panel = NSPanel(
       contentRect: NSRect(x: 0, y: 0, width: 320, height: 120),
@@ -253,7 +292,7 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
     panel.hidesOnDeactivate = false
     panel.acceptsMouseMovedEvents = true
     panel.ignoresMouseEvents = false
-    panel.contentViewController = hosting
+    panel.contentView = container
     panel.delegate = self
 
     self.panel = panel
@@ -279,19 +318,20 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
 
   private func updateFloatingPanelSize(_ panel: NSPanel) {
     let w = targetFloatingWidth()
-    panel.contentView?.layoutSubtreeIfNeeded()
-    let fitting = panel.contentView?.fittingSize ?? NSSize(width: w, height: store.widgetCompact ? 110 : 250)
-    // Add 14pt breathing room for hover scaleEffect animation so edges never clip
+    panel.contentView?.subviews.first?.layoutSubtreeIfNeeded()
+    let fitting = panel.contentView?.subviews.first?.fittingSize ?? NSSize(width: w + 16, height: store.widgetCompact ? 110 : 250)
     let newSize = NSSize(width: w + 16, height: max(104, fitting.height))
     let oldFrame = panel.frame
     let newOriginY = oldFrame.maxY - newSize.height
     let targetRect = NSRect(origin: NSPoint(x: oldFrame.minX, y: newOriginY), size: newSize)
+    isProgrammaticFrameChange = true
     if isOnAnyScreen(targetRect.origin, size: targetRect.size) {
       panel.setFrame(targetRect, display: true, animate: false)
     } else {
       panel.setFrame(NSRect(origin: .zero, size: newSize), display: false, animate: false)
       restoreOrDefaultOrigin(for: panel)
     }
+    isProgrammaticFrameChange = false
   }
 
   private func restoreOrDefaultOrigin(for panel: NSPanel) {
@@ -318,9 +358,21 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
   }
 
   func windowDidMove(_ notification: Notification) {
-    guard store.widgetTheme != .notchIsland, let panel else { return }
-    UserDefaults.standard.set(Double(panel.frame.origin.x), forKey: xKey)
-    UserDefaults.standard.set(Double(panel.frame.origin.y), forKey: yKey)
+    guard !isProgrammaticFrameChange, let panel else { return }
+    if store.widgetTheme == .notchIsland {
+      // Save anchor based on current top-right (or top-left) so dragged position persists cleanly
+      let anchorRightX: CGFloat
+      if store.islandAlignLeading {
+        anchorRightX = panel.frame.minX + Self.islandClosedWidth + Self.islandPad * 2
+      } else {
+        anchorRightX = panel.frame.maxX
+      }
+      UserDefaults.standard.set(Double(anchorRightX), forKey: islandRightXKey)
+      UserDefaults.standard.set(Double(panel.frame.maxY), forKey: islandTopYKey)
+    } else {
+      UserDefaults.standard.set(Double(panel.frame.origin.x), forKey: xKey)
+      UserDefaults.standard.set(Double(panel.frame.origin.y), forKey: yKey)
+    }
   }
 }
 
@@ -333,7 +385,7 @@ struct DesktopWidgetView: View {
     Group {
       switch store.widgetTheme {
       case .notchIsland:
-        NotchIslandWidgetView(store: store)
+        DynamicIslandPillView(store: store)
       case .classic:
         ClassicWidgetView(store: store)
           .padding(8)
@@ -351,56 +403,61 @@ struct DesktopWidgetView: View {
   }
 }
 
-// MARK: - Style 1: Dynamic Notch Island (boring.notch style)
+// MARK: - Style 1: Floating Dynamic Island Pill (boring.notch animation, draggable anywhere!)
 
-struct NotchIslandWidgetView: View {
+struct DynamicIslandPillView: View {
   @ObservedObject var store: UsageStore
 
   private var snap: UsageSnapshot { store.snapshot }
   private var isOpen: Bool { store.notchExpanded }
 
   var body: some View {
-    let accent = notchAccent(for: snap.level)
-    let width: CGFloat = isOpen ? WidgetWindowController.notchExpandedWidth : WidgetWindowController.notchClosedWidth
-    let height: CGFloat = isOpen ? WidgetWindowController.notchExpandedHeight : WidgetWindowController.notchClosedHeight
-    let topEar: CGFloat = isOpen ? 16 : 9
-    let botCorner: CGFloat = isOpen ? 24 : 14
+    let accent = islandAccent(for: snap.level)
+    let width: CGFloat = isOpen ? WidgetWindowController.islandExpandedWidth : WidgetWindowController.islandClosedWidth
+    let height: CGFloat = isOpen ? WidgetWindowController.islandExpandedHeight : WidgetWindowController.islandClosedHeight
+    let radius: CGFloat = isOpen ? 24 : 19
+    let alignment: Alignment = store.islandAlignLeading ? .topLeading : .topTrailing
 
-    VStack(spacing: 0) {
+    ZStack(alignment: alignment) {
       ZStack(alignment: .top) {
-        NotchShape(topCornerRadius: topEar, bottomCornerRadius: botCorner)
-          .fill(Color.black)
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+          .fill(
+            LinearGradient(
+              colors: [Color(red: 0.04, green: 0.05, blue: 0.07), Color.black],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
           .overlay(
-            NotchShape(topCornerRadius: topEar, bottomCornerRadius: botCorner)
-              .stroke(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+              .strokeBorder(
                 LinearGradient(
                   colors: [
-                    Color.clear,
-                    accent.primary.opacity(isOpen ? 0.38 : 0.14),
-                    Color.white.opacity(isOpen ? 0.14 : 0.05),
+                    accent.primary.opacity(isOpen ? 0.55 : 0.34),
+                    Color.white.opacity(isOpen ? 0.16 : 0.12),
+                    accent.secondary.opacity(isOpen ? 0.30 : 0.14),
                   ],
-                  startPoint: .top,
-                  endPoint: .bottom
+                  startPoint: .topLeading,
+                  endPoint: .bottomTrailing
                 ),
-                lineWidth: isOpen ? 1.0 : 0.6
+                lineWidth: isOpen ? 1.15 : 0.9
               )
           )
           .shadow(
-            color: Color.black.opacity(isOpen ? 0.55 : 0.25),
-            radius: isOpen ? 18 : 4,
+            color: Color.black.opacity(isOpen ? 0.58 : 0.42),
+            radius: isOpen ? 14 : 7,
             x: 0,
-            y: isOpen ? 10 : 2
+            y: isOpen ? 7 : 3
           )
 
-        // Subtle ambient top-bottom radial glow when expanded
         if isOpen {
-          NotchShape(topCornerRadius: topEar, bottomCornerRadius: botCorner)
+          RoundedRectangle(cornerRadius: radius, style: .continuous)
             .fill(
               RadialGradient(
-                colors: [accent.primary.opacity(0.14), Color.clear],
-                center: .bottomLeading,
-                startRadius: 10,
-                endRadius: 240
+                colors: [accent.primary.opacity(0.16), Color.clear],
+                center: .topLeading,
+                startRadius: 8,
+                endRadius: 230
               )
             )
             .allowsHitTesting(false)
@@ -408,23 +465,21 @@ struct NotchIslandWidgetView: View {
         }
 
         VStack(spacing: 0) {
-          // Top Notch Wing Bar (always aligns left & right around the MacBook webcam notch)
-          notchTopWings(accent: accent)
-            .frame(height: WidgetWindowController.notchClosedHeight)
+          pillTopBar(accent: accent)
+            .frame(height: WidgetWindowController.islandClosedHeight)
             .contentShape(Rectangle())
             .onTapGesture {
               store.toggleNotchPin()
             }
 
-          // Expanded Dynamic Island Content
           if isOpen {
-            expandedNotchBody(accent: accent)
-              .padding(.horizontal, 22)
-              .padding(.top, 6)
-              .padding(.bottom, 14)
+            expandedIslandBody(accent: accent)
+              .padding(.horizontal, 16)
+              .padding(.top, 4)
+              .padding(.bottom, 13)
               .transition(
                 .asymmetric(
-                  insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .top)),
+                  insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: store.islandAlignLeading ? .topLeading : .topTrailing)),
                   removal: .opacity
                 )
               )
@@ -432,48 +487,42 @@ struct NotchIslandWidgetView: View {
         }
       }
       .frame(width: width, height: height, alignment: .top)
-      .onHover { hovering in
-        store.handleNotchHover(hovering)
-      }
-      .animation(.spring(response: 0.38, dampingFraction: 0.72), value: isOpen)
-      .animation(.spring(response: 0.45, dampingFraction: 0.8), value: snap.remainingPercent)
-
-      Spacer(minLength: 0)
+      .animation(.spring(response: 0.36, dampingFraction: 0.70), value: isOpen)
+      .animation(.spring(response: 0.45, dampingFraction: 0.80), value: snap.remainingPercent)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .padding(WidgetWindowController.islandPad)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
     .preferredColorScheme(.dark)
   }
 
-  private func notchTopWings(accent: (primary: Color, secondary: Color)) -> some View {
-    HStack(spacing: 0) {
-      // Left Wing (to the left of the physical MacBook Air camera notch)
-      HStack(spacing: 5) {
-        ZStack {
-          Circle()
-            .fill(accent.primary.opacity(0.35))
-            .frame(width: 11, height: 11)
-          Circle()
-            .fill(snap.errorMessage != nil ? Color.red : accent.primary)
-            .frame(width: 6, height: 6)
-        }
-        Text("OC")
-          .font(.system(size: 11, weight: .bold, design: .rounded))
-          .foregroundStyle(.white.opacity(0.92))
-        if isOpen && !snap.modelName.isEmpty {
-          Text(snap.modelName)
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.white.opacity(0.62))
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1.5)
-            .background(Color.white.opacity(0.10), in: Capsule())
-        }
+  private func pillTopBar(accent: (primary: Color, secondary: Color)) -> some View {
+    HStack(spacing: 7) {
+      ZStack {
+        Circle()
+          .fill(accent.primary.opacity(0.35))
+          .frame(width: 12, height: 12)
+        Circle()
+          .fill(snap.errorMessage != nil ? Color.red : accent.primary)
+          .frame(width: 6.5, height: 6.5)
       }
-      .padding(.leading, isOpen ? 24 : 16)
 
-      Spacer(minLength: isOpen ? 16 : 168)
+      Text("OC")
+        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+        .foregroundStyle(.white)
 
-      // Right Wing (to the right of the physical MacBook Air camera notch)
+      if !snap.modelName.isEmpty {
+        Text(snap.modelName)
+          .font(.system(size: 10, weight: .medium))
+          .foregroundStyle(.white.opacity(0.68))
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 1.5)
+          .background(Color.white.opacity(0.10), in: Capsule())
+      }
+
+      Spacer(minLength: 4)
+
       if isOpen {
         HStack(spacing: 8) {
           Button {
@@ -517,10 +566,13 @@ struct NotchIslandWidgetView: View {
           .buttonStyle(BouncyButtonStyle())
           .help("ซ่อนวิดเจ็ต")
         }
-        .padding(.trailing, 24)
       } else {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
           if snap.limit > 0 {
+            Text(ContextMath.menuTitle(snap.remaining))
+              .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+              .foregroundStyle(.white.opacity(0.75))
+              .monospacedDigit()
             Text("\(snap.remainingPercent)%")
               .font(.system(size: 11.5, weight: .bold, design: .rounded))
               .foregroundStyle(accent.primary)
@@ -531,15 +583,14 @@ struct NotchIslandWidgetView: View {
               .foregroundStyle(snap.errorMessage != nil ? .red : .white.opacity(0.6))
           }
         }
-        .padding(.trailing, 16)
       }
     }
+    .padding(.horizontal, 13)
   }
 
-  private func expandedNotchBody(accent: (primary: Color, secondary: Color)) -> some View {
+  private func expandedIslandBody(accent: (primary: Color, secondary: Color)) -> some View {
     VStack(spacing: 10) {
       HStack(alignment: .center, spacing: 14) {
-        // Left: Circular Ring + Context Tokens
         HStack(spacing: 12) {
           ZStack {
             Circle()
@@ -596,9 +647,8 @@ struct NotchIslandWidgetView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
 
-        // Right: Compact Telemetry Pills (Quota/Today + Antigravity)
         VStack(alignment: .leading, spacing: 6) {
-          notchMiniCard(
+          islandMiniCard(
             icon: "network",
             iconColor: .cyan,
             title: rightTopMetric.title,
@@ -606,7 +656,7 @@ struct NotchIslandWidgetView: View {
             sub: rightTopMetric.sub
           )
 
-          notchMiniCard(
+          islandMiniCard(
             icon: "sparkles",
             iconColor: Color(red: 0.56, green: 0.62, blue: 1.0),
             title: "Antigravity · \(store.agSelectedModel)",
@@ -617,7 +667,6 @@ struct NotchIslandWidgetView: View {
         .frame(width: 196)
       }
 
-      // Bottom interactive action bar
       HStack(spacing: 7) {
         if !snap.sessionName.isEmpty {
           Text(snap.sessionName)
@@ -667,7 +716,7 @@ struct NotchIslandWidgetView: View {
     }
   }
 
-  private func notchMiniCard(
+  private func islandMiniCard(
     icon: String,
     iconColor: Color,
     title: String,
@@ -724,7 +773,7 @@ struct NotchIslandWidgetView: View {
     return text
   }
 
-  private func notchAccent(for level: UsageLevel) -> (primary: Color, secondary: Color) {
+  private func islandAccent(for level: UsageLevel) -> (primary: Color, secondary: Color) {
     switch level {
     case .normal: return (Color(red: 0.22, green: 0.92, blue: 0.60), Color(red: 0.16, green: 0.78, blue: 0.94))
     case .warning: return (Color(red: 1.0, green: 0.70, blue: 0.20), Color(red: 1.0, green: 0.48, blue: 0.22))
@@ -760,15 +809,12 @@ struct ClassicWidgetView: View {
     .overlay(
       RoundedRectangle(cornerRadius: 18, style: .continuous)
         .strokeBorder(
-          Color.white.opacity(store.widgetHovered ? 0.34 : 0.18),
+          Color.white.opacity(store.widgetHovered ? 0.36 : 0.18),
           lineWidth: store.widgetHovered ? 1.2 : 1.0
         )
     )
     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .scaleEffect(store.widgetHovered ? 1.02 : 1.0)
-    .onHover { hovering in
-      store.setWidgetHovered(hovering)
-    }
+    .scaleEffect(store.widgetHovered ? 1.022 : 1.0)
     .animation(.spring(response: 0.30, dampingFraction: 0.70), value: store.widgetHovered)
     .animation(.spring(response: 0.35, dampingFraction: 0.76), value: store.widgetCompact)
   }
@@ -1055,7 +1101,7 @@ struct GlassRingWidgetView: View {
           LinearGradient(
             colors: [
               Color.white.opacity(store.widgetHovered ? 0.50 : 0.36),
-              accent.primary.opacity(store.widgetHovered ? 0.26 : 0.10),
+              accent.primary.opacity(store.widgetHovered ? 0.28 : 0.10),
               Color.white.opacity(0.06),
             ],
             startPoint: .topLeading,
@@ -1064,10 +1110,7 @@ struct GlassRingWidgetView: View {
           lineWidth: store.widgetHovered ? 1.2 : 1.0
         )
     )
-    .scaleEffect(store.widgetHovered ? 1.02 : 1.0)
-    .onHover { hovering in
-      store.setWidgetHovered(hovering)
-    }
+    .scaleEffect(store.widgetHovered ? 1.022 : 1.0)
     .animation(.spring(response: 0.30, dampingFraction: 0.70), value: store.widgetHovered)
     .animation(.spring(response: 0.35, dampingFraction: 0.76), value: store.widgetCompact)
   }
@@ -1454,9 +1497,9 @@ struct NeonHUDWidgetView: View {
         .strokeBorder(
           LinearGradient(
             colors: [
-              neon.primary.opacity(store.widgetHovered ? 0.75 : 0.55),
+              neon.primary.opacity(store.widgetHovered ? 0.78 : 0.55),
               Color.white.opacity(0.12),
-              neon.secondary.opacity(store.widgetHovered ? 0.48 : 0.30),
+              neon.secondary.opacity(store.widgetHovered ? 0.50 : 0.30),
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -1464,10 +1507,7 @@ struct NeonHUDWidgetView: View {
           lineWidth: store.widgetHovered ? 1.3 : 1.1
         )
     )
-    .scaleEffect(store.widgetHovered ? 1.02 : 1.0)
-    .onHover { hovering in
-      store.setWidgetHovered(hovering)
-    }
+    .scaleEffect(store.widgetHovered ? 1.022 : 1.0)
     .animation(.spring(response: 0.30, dampingFraction: 0.70), value: store.widgetHovered)
     .animation(.spring(response: 0.35, dampingFraction: 0.76), value: store.widgetCompact)
     .preferredColorScheme(.dark)
