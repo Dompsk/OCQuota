@@ -990,6 +990,9 @@ final class UsageStore: ObservableObject {
   @Published var widgetCompact: Bool
   @Published var widgetTheme: WidgetTheme
   @Published var widgetOpacity: Double
+  @Published var widgetHovered: Bool = false
+  @Published var notchExpanded: Bool = false
+  @Published var notchPinnedOpen: Bool = false
   @Published var menuBarDisplayMode: MenuBarDisplayMode
   @Published var notifyLowContext: Bool
   @Published private(set) var launchAtLogin: Bool
@@ -1007,12 +1010,14 @@ final class UsageStore: ObservableObject {
   private var refreshGeneration = 0
   private var lastStateFingerprint = LocalOpenCodeStateReader.stateFingerprint()
   private var lastLowContextNotifiedSessionID: String?
+  private var notchHoverExitTask: Task<Void, Never>?
   private var widgetController: WidgetWindowController?
 
   private let visibleKey = "OCQuota.widgetVisible"
   private let onTopKey = "OCQuota.widgetAlwaysOnTop"
   private let compactKey = "OCQuota.widgetCompact"
   private let themeKey = "OCQuota.widgetTheme"
+  private let notchPromoAppliedKey = "OCQuota.v21NotchActivated"
   private let opacityKey = "OCQuota.widgetOpacity"
   private let menuModeKey = "OCQuota.menuBarDisplayMode"
   private let lowCtxNotifyKey = "OCQuota.notifyLowContext"
@@ -1054,7 +1059,14 @@ final class UsageStore: ObservableObject {
     let savedVisible = defaults.object(forKey: visibleKey) != nil ? defaults.bool(forKey: visibleKey) : true
     let savedOnTop = defaults.bool(forKey: onTopKey)
     let savedCompact = defaults.bool(forKey: compactKey)
-    let savedTheme = defaults.string(forKey: themeKey).flatMap(WidgetTheme.init(rawValue:)) ?? .glassRing
+    let savedTheme: WidgetTheme
+    if !defaults.bool(forKey: notchPromoAppliedKey) {
+      defaults.set(true, forKey: notchPromoAppliedKey)
+      defaults.set(WidgetTheme.notchIsland.rawValue, forKey: themeKey)
+      savedTheme = .notchIsland
+    } else {
+      savedTheme = defaults.string(forKey: themeKey).flatMap(WidgetTheme.init(rawValue:)) ?? .notchIsland
+    }
     let savedOpacity = defaults.object(forKey: opacityKey) != nil ? defaults.double(forKey: opacityKey) : 1.0
     let savedMenuMode = defaults.string(forKey: menuModeKey).flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .full
     let savedLowCtxNotify = defaults.object(forKey: lowCtxNotifyKey) != nil ? defaults.bool(forKey: lowCtxNotifyKey) : true
@@ -1263,6 +1275,10 @@ final class UsageStore: ObservableObject {
   }
 
   func setWidgetTheme(_ theme: WidgetTheme) {
+    notchHoverExitTask?.cancel()
+    notchExpanded = false
+    notchPinnedOpen = false
+    widgetHovered = false
     widgetTheme = theme
     UserDefaults.standard.set(theme.rawValue, forKey: themeKey)
     if !widgetVisible {
@@ -1271,6 +1287,36 @@ final class UsageStore: ObservableObject {
       DispatchQueue.main.async { [weak self] in
         self?.widgetController?.applySettings()
       }
+    }
+  }
+
+  func setWidgetHovered(_ hovering: Bool) {
+    widgetHovered = hovering
+  }
+
+  func handleNotchHover(_ hovering: Bool) {
+    notchHoverExitTask?.cancel()
+    if hovering {
+      if !notchExpanded {
+        widgetController?.setNotchExpanded(true)
+      }
+    } else if !notchPinnedOpen {
+      notchHoverExitTask = Task { [weak self] in
+        try? await Task.sleep(for: .milliseconds(260))
+        guard let self, !Task.isCancelled, !self.notchPinnedOpen else { return }
+        self.widgetController?.setNotchExpanded(false)
+      }
+    }
+  }
+
+  func toggleNotchPin() {
+    notchHoverExitTask?.cancel()
+    if notchPinnedOpen {
+      notchPinnedOpen = false
+      widgetController?.setNotchExpanded(false)
+    } else {
+      notchPinnedOpen = true
+      widgetController?.setNotchExpanded(true)
     }
   }
 
@@ -1355,7 +1401,9 @@ final class UsageStore: ObservableObject {
       self.evaluateAntigravityStatus()
       self.checkLowContextAlert(loaded)
       self.isRefreshing = false
-      self.widgetController?.applySettings()
+      if self.widgetTheme != .notchIsland {
+        self.widgetController?.applySettings()
+      }
     }
   }
 }

@@ -12,10 +12,9 @@ Native macOS menu bar app & Desktop Widget for monitoring **OpenCode** context t
   - **Providers**: Live **OpenRouter** free daily request quota + UTC reset countdown & credit balance, **Google Gemini API** status & OpenCode daily usage, and **Ollama (Local)** server/model status.
   - **AI อื่นๆ**: Interactive **Antigravity 5-hour rolling reset tracker** (auto-estimates from local session activity or manual 5h / exact clock time picker + macOS notification on reset + model & remaining % notes), plus status & links for **Gemini CLI**, **Claude**, and **OpenCode**.
   - **Consoles ▾ Menu**: Quick dashboard links, widget style & opacity (`100% / 85% / 70%`), menu bar format, low-context alert toggle, native **Launch at Login** (`SMAppService`), and 1-click **Restart** (`⌘⇧R`).
-- **Desktop Widget (3 Selectable Styles)**:
-  - **Classic**: Minimal translucent frosted-glass card with horizontal progress bar.
-  - **Glass Ring**: Apple Glass / visionOS style with glowing circular progress ring and dual glass metric tiles.
-  - **Neon HUD**: Dark monospaced developer telemetry card with 22-segment LED gauge bar.
+- **Desktop Widget (4 Selectable Styles with boring.notch Animations)**:
+  - **Dynamic Notch (`boring.notch` style)**: Seamless pitch-black MacBook notch island with curved top ears; automatically springs open on hover or click-to-lock, showing live context ring, quota/OpenRouter reset, Antigravity 5h timer, and bouncy quick actions (`Copy /compact`, `AG +5h`).
+  - **Classic**, **Glass Ring**, and **Neon HUD**: Floating/Desktop cards with smooth spring hover lift, glowing border highlights, and tactile bouncy press buttons.
   - Draggable anywhere (position persisted), **Compact / Expanded** sizing, adjustable opacity, and **Desktop level** vs **Always on Top (Floating)** pinning.
 
 ## Requirements

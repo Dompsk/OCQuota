@@ -3,6 +3,7 @@ import OCQuotaCore
 import SwiftUI
 
 enum WidgetTheme: String, CaseIterable, Identifiable {
+  case notchIsland = "notchIsland"
   case classic = "classic"
   case glassRing = "glassRing"
   case neonHUD = "neonHUD"
@@ -11,14 +12,16 @@ enum WidgetTheme: String, CaseIterable, Identifiable {
 
   var displayName: String {
     switch self {
-    case .classic: return "แบบ 1: คลาสสิก (Classic)"
-    case .glassRing: return "แบบ 2: วงแหวนกระจก (Glass)"
-    case .neonHUD: return "แบบ 3: ดาร์กนีออน (Neon HUD)"
+    case .notchIsland: return "แบบ 1: Dynamic Notch (boring.notch)"
+    case .classic: return "แบบ 2: คลาสสิก (Classic)"
+    case .glassRing: return "แบบ 3: วงแหวนกระจก (Glass)"
+    case .neonHUD: return "แบบ 4: ดาร์กนีออน (Neon HUD)"
     }
   }
 
   var shortName: String {
     switch self {
+    case .notchIsland: return "Notch"
     case .classic: return "Classic"
     case .glassRing: return "Glass"
     case .neonHUD: return "Neon"
@@ -27,10 +30,76 @@ enum WidgetTheme: String, CaseIterable, Identifiable {
 
   func next() -> WidgetTheme {
     switch self {
+    case .notchIsland: return .classic
     case .classic: return .glassRing
     case .glassRing: return .neonHUD
-    case .neonHUD: return .classic
+    case .neonHUD: return .notchIsland
     }
+  }
+}
+
+// MARK: - Bouncy Tactile Button Style (boring.notch feel)
+
+struct BouncyButtonStyle: ButtonStyle {
+  var pressedScale: CGFloat = 0.88
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
+      .opacity(configuration.isPressed ? 0.78 : 1.0)
+      .animation(.spring(response: 0.22, dampingFraction: 0.60), value: configuration.isPressed)
+  }
+}
+
+// MARK: - Dynamic Notch Silhouette (Concave top ears + smooth bottom corners)
+
+struct NotchShape: Shape {
+  var topCornerRadius: CGFloat
+  var bottomCornerRadius: CGFloat
+
+  var animatableData: AnimatablePair<CGFloat, CGFloat> {
+    get { AnimatablePair(topCornerRadius, bottomCornerRadius) }
+    set {
+      topCornerRadius = newValue.first
+      bottomCornerRadius = newValue.second
+    }
+  }
+
+  func path(in rect: CGRect) -> Path {
+    let topR = min(topCornerRadius, rect.width / 6, rect.height / 2)
+    let botR = min(bottomCornerRadius, (rect.width - topR * 2) / 2, rect.height - topR)
+    var path = Path()
+
+    // Start at top-left outer tip
+    path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+    // Concave top-left ear curving inward-down
+    path.addQuadCurve(
+      to: CGPoint(x: rect.minX + topR, y: rect.minY + topR),
+      control: CGPoint(x: rect.minX + topR, y: rect.minY)
+    )
+    // Left vertical edge down to bottom-left corner
+    path.addLine(to: CGPoint(x: rect.minX + topR, y: rect.maxY - botR))
+    // Convex bottom-left rounded corner
+    path.addQuadCurve(
+      to: CGPoint(x: rect.minX + topR + botR, y: rect.maxY),
+      control: CGPoint(x: rect.minX + topR, y: rect.maxY)
+    )
+    // Bottom horizontal edge
+    path.addLine(to: CGPoint(x: rect.maxX - topR - botR, y: rect.maxY))
+    // Convex bottom-right rounded corner
+    path.addQuadCurve(
+      to: CGPoint(x: rect.maxX - topR, y: rect.maxY - botR),
+      control: CGPoint(x: rect.maxX - topR, y: rect.maxY)
+    )
+    // Right vertical edge up to top-right ear
+    path.addLine(to: CGPoint(x: rect.maxX - topR, y: rect.minY + topR))
+    // Concave top-right ear curving outward-up
+    path.addQuadCurve(
+      to: CGPoint(x: rect.maxX, y: rect.minY),
+      control: CGPoint(x: rect.maxX - topR, y: rect.minY)
+    )
+    path.closeSubpath()
+    return path
   }
 }
 
@@ -56,13 +125,23 @@ struct GlassBackground: NSViewRepresentable {
   }
 }
 
+// MARK: - Widget & Notch Window Controller
+
 @MainActor
 final class WidgetWindowController: NSObject, NSWindowDelegate {
   private var panel: NSPanel?
   private unowned let store: UsageStore
+  private var collapseWorkItem: DispatchWorkItem?
 
   private let xKey = "OCQuota.widgetOriginX"
   private let yKey = "OCQuota.widgetOriginY"
+
+  static let notchClosedWidth: CGFloat = 314
+  static let notchClosedHeight: CGFloat = 34
+  static let notchExpandedWidth: CGFloat = 456
+  static let notchExpandedHeight: CGFloat = 224
+  static let notchCanvasWidth: CGFloat = 480
+  static let notchCanvasHeight: CGFloat = 246
 
   init(store: UsageStore) {
     self.store = store
@@ -82,25 +161,72 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
       createPanel()
     }
     guard let panel else { return }
-    applyLevel(to: panel)
-    panel.alphaValue = CGFloat(store.widgetOpacity)
-    updatePanelSize(panel)
+    applySettings()
     panel.orderFront(nil)
   }
 
   func hide() {
+    collapseWorkItem?.cancel()
     panel?.orderOut(nil)
   }
 
   func applySettings() {
     guard let panel else { return }
-    applyLevel(to: panel)
-    panel.alphaValue = CGFloat(store.widgetOpacity)
-    updatePanelSize(panel)
+    collapseWorkItem?.cancel()
+
+    if store.widgetTheme == .notchIsland {
+      panel.isMovableByWindowBackground = false
+      panel.hasShadow = false
+      panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+      panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+      panel.alphaValue = 1.0
+      positionNotchPanel(panel, expanded: store.notchExpanded)
+    } else {
+      panel.isMovableByWindowBackground = true
+      panel.hasShadow = true
+      panel.alphaValue = CGFloat(store.widgetOpacity)
+      applyDesktopLevel(to: panel)
+      updateFloatingPanelSize(panel)
+    }
   }
 
-  private func targetWidth() -> CGFloat {
+  func setNotchExpanded(_ expanded: Bool) {
+    guard store.widgetTheme == .notchIsland, let panel else { return }
+    collapseWorkItem?.cancel()
+
+    if expanded {
+      // Immediately expand the transparent hit-test panel so the spring morph renders smoothly at 120fps
+      positionNotchPanel(panel, expanded: true)
+      withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) {
+        store.notchExpanded = true
+      }
+    } else {
+      // Spring-shrink the notch view first, then shrink the hit-test panel once animation settles
+      withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+        store.notchExpanded = false
+      }
+      let item = DispatchWorkItem { [weak self, weak panel] in
+        guard let self, let panel, !self.store.notchExpanded, self.store.widgetTheme == .notchIsland else { return }
+        self.positionNotchPanel(panel, expanded: false)
+      }
+      collapseWorkItem = item
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: item)
+    }
+  }
+
+  private func positionNotchPanel(_ panel: NSPanel, expanded: Bool) {
+    guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+    let frame = screen.frame
+    let width = expanded ? Self.notchCanvasWidth : (Self.notchClosedWidth + 16)
+    let height = expanded ? Self.notchCanvasHeight : (Self.notchClosedHeight + 6)
+    let x = round(frame.midX - width / 2)
+    let y = frame.maxY - height
+    panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true, animate: false)
+  }
+
+  private func targetFloatingWidth() -> CGFloat {
     switch (store.widgetTheme, store.widgetCompact) {
+    case (.notchIsland, _): return Self.notchCanvasWidth
     case (.classic, true): return 244
     case (.classic, false): return 296
     case (.glassRing, true): return 256
@@ -116,31 +242,31 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
     hosting.view.wantsLayer = true
     hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
 
-    let w = targetWidth()
-    let h: CGFloat = store.widgetCompact ? 108 : 244
-
     let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 120),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
       defer: false
     )
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = true
-    panel.isMovableByWindowBackground = true
     panel.hidesOnDeactivate = false
-    panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+    panel.acceptsMouseMovedEvents = true
+    panel.ignoresMouseEvents = false
     panel.contentViewController = hosting
     panel.delegate = self
 
-    applyLevel(to: panel)
-    updatePanelSize(panel)
-    restoreOrDefaultOrigin(for: panel)
     self.panel = panel
+    if store.widgetTheme == .notchIsland {
+      applySettings()
+    } else {
+      applyDesktopLevel(to: panel)
+      updateFloatingPanelSize(panel)
+      restoreOrDefaultOrigin(for: panel)
+    }
   }
 
-  private func applyLevel(to panel: NSPanel) {
+  private func applyDesktopLevel(to panel: NSPanel) {
     if store.widgetAlwaysOnTop {
       panel.level = .floating
       panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -151,14 +277,21 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
     }
   }
 
-  private func updatePanelSize(_ panel: NSPanel) {
-    let w = targetWidth()
+  private func updateFloatingPanelSize(_ panel: NSPanel) {
+    let w = targetFloatingWidth()
     panel.contentView?.layoutSubtreeIfNeeded()
-    let fitting = panel.contentView?.fittingSize ?? NSSize(width: w, height: store.widgetCompact ? 108 : 244)
-    let newSize = NSSize(width: w, height: max(96, fitting.height))
+    let fitting = panel.contentView?.fittingSize ?? NSSize(width: w, height: store.widgetCompact ? 110 : 250)
+    // Add 14pt breathing room for hover scaleEffect animation so edges never clip
+    let newSize = NSSize(width: w + 16, height: max(104, fitting.height))
     let oldFrame = panel.frame
     let newOriginY = oldFrame.maxY - newSize.height
-    panel.setFrame(NSRect(origin: NSPoint(x: oldFrame.minX, y: newOriginY), size: newSize), display: true, animate: false)
+    let targetRect = NSRect(origin: NSPoint(x: oldFrame.minX, y: newOriginY), size: newSize)
+    if isOnAnyScreen(targetRect.origin, size: targetRect.size) {
+      panel.setFrame(targetRect, display: true, animate: false)
+    } else {
+      panel.setFrame(NSRect(origin: .zero, size: newSize), display: false, animate: false)
+      restoreOrDefaultOrigin(for: panel)
+    }
   }
 
   private func restoreOrDefaultOrigin(for panel: NSPanel) {
@@ -185,7 +318,7 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
   }
 
   func windowDidMove(_ notification: Notification) {
-    guard let panel else { return }
+    guard store.widgetTheme != .notchIsland, let panel else { return }
     UserDefaults.standard.set(Double(panel.frame.origin.x), forKey: xKey)
     UserDefaults.standard.set(Double(panel.frame.origin.y), forKey: yKey)
   }
@@ -199,19 +332,408 @@ struct DesktopWidgetView: View {
   var body: some View {
     Group {
       switch store.widgetTheme {
+      case .notchIsland:
+        NotchIslandWidgetView(store: store)
       case .classic:
         ClassicWidgetView(store: store)
+          .padding(8)
+          .fixedSize()
       case .glassRing:
         GlassRingWidgetView(store: store)
+          .padding(8)
+          .fixedSize()
       case .neonHUD:
         NeonHUDWidgetView(store: store)
+          .padding(8)
+          .fixedSize()
       }
     }
-    .fixedSize()
   }
 }
 
-// MARK: - Style 1: Classic (Original Minimal Frosted Card)
+// MARK: - Style 1: Dynamic Notch Island (boring.notch style)
+
+struct NotchIslandWidgetView: View {
+  @ObservedObject var store: UsageStore
+
+  private var snap: UsageSnapshot { store.snapshot }
+  private var isOpen: Bool { store.notchExpanded }
+
+  var body: some View {
+    let accent = notchAccent(for: snap.level)
+    let width: CGFloat = isOpen ? WidgetWindowController.notchExpandedWidth : WidgetWindowController.notchClosedWidth
+    let height: CGFloat = isOpen ? WidgetWindowController.notchExpandedHeight : WidgetWindowController.notchClosedHeight
+    let topEar: CGFloat = isOpen ? 16 : 9
+    let botCorner: CGFloat = isOpen ? 24 : 14
+
+    VStack(spacing: 0) {
+      ZStack(alignment: .top) {
+        NotchShape(topCornerRadius: topEar, bottomCornerRadius: botCorner)
+          .fill(Color.black)
+          .overlay(
+            NotchShape(topCornerRadius: topEar, bottomCornerRadius: botCorner)
+              .stroke(
+                LinearGradient(
+                  colors: [
+                    Color.clear,
+                    accent.primary.opacity(isOpen ? 0.38 : 0.14),
+                    Color.white.opacity(isOpen ? 0.14 : 0.05),
+                  ],
+                  startPoint: .top,
+                  endPoint: .bottom
+                ),
+                lineWidth: isOpen ? 1.0 : 0.6
+              )
+          )
+          .shadow(
+            color: Color.black.opacity(isOpen ? 0.55 : 0.25),
+            radius: isOpen ? 18 : 4,
+            x: 0,
+            y: isOpen ? 10 : 2
+          )
+
+        // Subtle ambient top-bottom radial glow when expanded
+        if isOpen {
+          NotchShape(topCornerRadius: topEar, bottomCornerRadius: botCorner)
+            .fill(
+              RadialGradient(
+                colors: [accent.primary.opacity(0.14), Color.clear],
+                center: .bottomLeading,
+                startRadius: 10,
+                endRadius: 240
+              )
+            )
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+
+        VStack(spacing: 0) {
+          // Top Notch Wing Bar (always aligns left & right around the MacBook webcam notch)
+          notchTopWings(accent: accent)
+            .frame(height: WidgetWindowController.notchClosedHeight)
+            .contentShape(Rectangle())
+            .onTapGesture {
+              store.toggleNotchPin()
+            }
+
+          // Expanded Dynamic Island Content
+          if isOpen {
+            expandedNotchBody(accent: accent)
+              .padding(.horizontal, 22)
+              .padding(.top, 6)
+              .padding(.bottom, 14)
+              .transition(
+                .asymmetric(
+                  insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .top)),
+                  removal: .opacity
+                )
+              )
+          }
+        }
+      }
+      .frame(width: width, height: height, alignment: .top)
+      .onHover { hovering in
+        store.handleNotchHover(hovering)
+      }
+      .animation(.spring(response: 0.38, dampingFraction: 0.72), value: isOpen)
+      .animation(.spring(response: 0.45, dampingFraction: 0.8), value: snap.remainingPercent)
+
+      Spacer(minLength: 0)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .preferredColorScheme(.dark)
+  }
+
+  private func notchTopWings(accent: (primary: Color, secondary: Color)) -> some View {
+    HStack(spacing: 0) {
+      // Left Wing (to the left of the physical MacBook Air camera notch)
+      HStack(spacing: 5) {
+        ZStack {
+          Circle()
+            .fill(accent.primary.opacity(0.35))
+            .frame(width: 11, height: 11)
+          Circle()
+            .fill(snap.errorMessage != nil ? Color.red : accent.primary)
+            .frame(width: 6, height: 6)
+        }
+        Text("OC")
+          .font(.system(size: 11, weight: .bold, design: .rounded))
+          .foregroundStyle(.white.opacity(0.92))
+        if isOpen && !snap.modelName.isEmpty {
+          Text(snap.modelName)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.white.opacity(0.62))
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Color.white.opacity(0.10), in: Capsule())
+        }
+      }
+      .padding(.leading, isOpen ? 24 : 16)
+
+      Spacer(minLength: isOpen ? 16 : 168)
+
+      // Right Wing (to the right of the physical MacBook Air camera notch)
+      if isOpen {
+        HStack(spacing: 8) {
+          Button {
+            store.toggleNotchPin()
+          } label: {
+            Image(systemName: store.notchPinnedOpen ? "lock.fill" : "lock.open")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(store.notchPinnedOpen ? .orange : .white.opacity(0.55))
+          }
+          .buttonStyle(BouncyButtonStyle())
+          .help(store.notchPinnedOpen ? "ล็อกเปิดค้างอยู่ (คลิกเพื่อปลดล็อก)" : "คลิกเพื่อล็อกเปิดค้าง")
+
+          Button {
+            store.cycleWidgetTheme()
+          } label: {
+            Image(systemName: "paintbrush.pointed.fill")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(accent.primary)
+          }
+          .buttonStyle(BouncyButtonStyle())
+          .help("สลับสไตล์วิดเจ็ต")
+
+          Button {
+            store.refresh()
+          } label: {
+            Image(systemName: "arrow.clockwise")
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(.white.opacity(0.65))
+          }
+          .buttonStyle(BouncyButtonStyle())
+          .disabled(store.isRefreshing)
+          .help("รีเฟรชตอนนี้")
+
+          Button {
+            store.setWidgetVisible(false)
+          } label: {
+            Image(systemName: "xmark")
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(.white.opacity(0.55))
+          }
+          .buttonStyle(BouncyButtonStyle())
+          .help("ซ่อนวิดเจ็ต")
+        }
+        .padding(.trailing, 24)
+      } else {
+        HStack(spacing: 4) {
+          if snap.limit > 0 {
+            Text("\(snap.remainingPercent)%")
+              .font(.system(size: 11.5, weight: .bold, design: .rounded))
+              .foregroundStyle(accent.primary)
+              .monospacedDigit()
+          } else {
+            Text(snap.errorMessage != nil ? "!" : "—")
+              .font(.system(size: 11, weight: .bold))
+              .foregroundStyle(snap.errorMessage != nil ? .red : .white.opacity(0.6))
+          }
+        }
+        .padding(.trailing, 16)
+      }
+    }
+  }
+
+  private func expandedNotchBody(accent: (primary: Color, secondary: Color)) -> some View {
+    VStack(spacing: 10) {
+      HStack(alignment: .center, spacing: 14) {
+        // Left: Circular Ring + Context Tokens
+        HStack(spacing: 12) {
+          ZStack {
+            Circle()
+              .stroke(Color.white.opacity(0.12), lineWidth: 6.5)
+            Circle()
+              .trim(from: 0, to: Double(max(0, min(100, snap.remainingPercent))) / 100.0)
+              .stroke(
+                AngularGradient(
+                  gradient: Gradient(colors: [accent.secondary, accent.primary, accent.secondary]),
+                  center: .center,
+                  startAngle: .degrees(-90),
+                  endAngle: .degrees(270)
+                ),
+                style: StrokeStyle(lineWidth: 6.5, lineCap: .round)
+              )
+              .rotationEffect(.degrees(-90))
+              .shadow(color: accent.primary.opacity(0.55), radius: 6)
+
+            Text("\(snap.remainingPercent)%")
+              .font(.system(size: 15, weight: .bold, design: .rounded))
+              .foregroundStyle(accent.primary)
+              .monospacedDigit()
+          }
+          .frame(width: 60, height: 60)
+
+          VStack(alignment: .leading, spacing: 3) {
+            Text("เหลือใช้ได้")
+              .font(.system(size: 9.5, weight: .medium))
+              .foregroundStyle(.white.opacity(0.5))
+
+            if snap.limit > 0 {
+              Text(ContextMath.grouped(snap.remaining))
+                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .monospacedDigit()
+
+              Text("ใช้ \(ContextMath.compactCount(snap.used)) / \(ContextMath.compactCount(snap.limit))")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.6))
+                .monospacedDigit()
+
+              if let tok = snap.lastTokens, let hit = ContextMath.cacheHitPercent(tokens: tok), hit > 0 {
+                Text("Cache Hit \(hit)%")
+                  .font(.system(size: 9, weight: .semibold))
+                  .foregroundStyle(.mint)
+              }
+            } else {
+              Text(snap.detail)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
+                .lineLimit(2)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        // Right: Compact Telemetry Pills (Quota/Today + Antigravity)
+        VStack(alignment: .leading, spacing: 6) {
+          notchMiniCard(
+            icon: "network",
+            iconColor: .cyan,
+            title: rightTopMetric.title,
+            value: rightTopMetric.value,
+            sub: rightTopMetric.sub
+          )
+
+          notchMiniCard(
+            icon: "sparkles",
+            iconColor: Color(red: 0.56, green: 0.62, blue: 1.0),
+            title: "Antigravity · \(store.agSelectedModel)",
+            value: store.agManualRemainingPercent.map { "\($0)%" } ?? (store.agStatus.isResetDue ? "พร้อม" : "5h"),
+            sub: "↻ \(shortReset(store.agStatus.resetText))"
+          )
+        }
+        .frame(width: 196)
+      }
+
+      // Bottom interactive action bar
+      HStack(spacing: 7) {
+        if !snap.sessionName.isEmpty {
+          Text(snap.sessionName)
+            .font(.system(size: 10))
+            .foregroundStyle(.white.opacity(0.52))
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
+
+        Spacer(minLength: 4)
+
+        Button {
+          store.copyCompactCommand()
+        } label: {
+          HStack(spacing: 3) {
+            Image(systemName: store.copiedCompact ? "checkmark" : "doc.on.doc")
+              .font(.system(size: 9, weight: .semibold))
+            Text(store.copiedCompact ? "คัดลอกแล้ว" : "/compact")
+              .font(.system(size: 10, weight: .semibold))
+          }
+          .foregroundStyle(store.copiedCompact ? .black : .white.opacity(0.9))
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(
+            store.copiedCompact ? Color.green : Color.white.opacity(0.12),
+            in: Capsule()
+          )
+        }
+        .buttonStyle(BouncyButtonStyle())
+
+        Button {
+          store.startAntigravity5hWindow()
+        } label: {
+          HStack(spacing: 3) {
+            Image(systemName: "timer")
+              .font(.system(size: 9, weight: .semibold))
+            Text("AG +5h")
+              .font(.system(size: 10, weight: .semibold))
+          }
+          .foregroundStyle(.white.opacity(0.9))
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(Color.indigo.opacity(0.45), in: Capsule())
+        }
+        .buttonStyle(BouncyButtonStyle())
+      }
+    }
+  }
+
+  private func notchMiniCard(
+    icon: String,
+    iconColor: Color,
+    title: String,
+    value: String,
+    sub: String
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: 4) {
+        Image(systemName: icon)
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundStyle(iconColor)
+        Text(title)
+          .font(.system(size: 9.5, weight: .medium))
+          .foregroundStyle(.white.opacity(0.7))
+          .lineLimit(1)
+        Spacer(minLength: 2)
+        Text(value)
+          .font(.system(size: 10, weight: .bold, design: .rounded))
+          .foregroundStyle(.white)
+          .monospacedDigit()
+      }
+      Text(sub)
+        .font(.system(size: 9))
+        .foregroundStyle(.white.opacity(0.5))
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .monospacedDigit()
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 6)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+
+  private var rightTopMetric: (title: String, value: String, sub: String) {
+    if let first = snap.quotaMeters.first {
+      return ("Go \(first.label)", "\(first.remainingPercent)%", "↻ \(shortReset(first.resetText))")
+    }
+    if let orCard = snap.providers.first(where: { $0.id == "openrouter" && $0.isOnline }) {
+      let val = orCard.progressRemainingPercent.map { "\($0)%" } ?? orCard.statusBadge
+      let sub = orCard.resetText.map { "↻ \(shortReset($0))" } ?? orCard.primaryMetric
+      return ("OpenRouter", val, sub)
+    }
+    if let daily = snap.dailyUsage {
+      return ("วันนี้", "\(ContextMath.compactCount(daily.tokens.totalTokens))", "↻ 00:00 · \(shortReset(daily.resetText))")
+    }
+    return ("OpenCode", "พร้อม", "Live HTTP")
+  }
+
+  private func shortReset(_ text: String) -> String {
+    if let range = text.range(of: "อีก ") {
+      return String(text[range.lowerBound...])
+    }
+    return text
+  }
+
+  private func notchAccent(for level: UsageLevel) -> (primary: Color, secondary: Color) {
+    switch level {
+    case .normal: return (Color(red: 0.22, green: 0.92, blue: 0.60), Color(red: 0.16, green: 0.78, blue: 0.94))
+    case .warning: return (Color(red: 1.0, green: 0.70, blue: 0.20), Color(red: 1.0, green: 0.48, blue: 0.22))
+    case .critical: return (Color(red: 1.0, green: 0.32, blue: 0.44), Color(red: 0.95, green: 0.20, blue: 0.56))
+    }
+  }
+}
+
+// MARK: - Style 2: Classic (Original Minimal Frosted Card + Hover/Press Spring)
 
 struct ClassicWidgetView: View {
   @ObservedObject var store: UsageStore
@@ -237,9 +759,18 @@ struct ClassicWidgetView: View {
     .frame(width: store.widgetCompact ? 244 : 296)
     .overlay(
       RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+        .strokeBorder(
+          Color.white.opacity(store.widgetHovered ? 0.34 : 0.18),
+          lineWidth: store.widgetHovered ? 1.2 : 1.0
+        )
     )
     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .scaleEffect(store.widgetHovered ? 1.02 : 1.0)
+    .onHover { hovering in
+      store.setWidgetHovered(hovering)
+    }
+    .animation(.spring(response: 0.30, dampingFraction: 0.70), value: store.widgetHovered)
+    .animation(.spring(response: 0.35, dampingFraction: 0.76), value: store.widgetCompact)
   }
 
   private var topBar: some View {
@@ -476,13 +1007,14 @@ struct ClassicWidgetView: View {
         Capsule()
           .fill(tint)
           .frame(width: max(clamped > 0 ? 4 : 0, geo.size.width * clamped))
+          .animation(.spring(response: 0.45, dampingFraction: 0.78), value: clamped)
       }
     }
     .frame(height: 5)
   }
 }
 
-// MARK: - Style 1: Glass Ring (Apple Sonoma / visionOS Glass)
+// MARK: - Style 3: Glass Ring (Apple Sonoma / visionOS Glass + Hover/Press Spring)
 
 struct GlassRingWidgetView: View {
   @ObservedObject var store: UsageStore
@@ -496,9 +1028,8 @@ struct GlassRingWidgetView: View {
     ZStack {
       GlassBackground(material: .hudWindow)
 
-      // Soft ambient corner glow
       RadialGradient(
-        colors: [accent.primary.opacity(0.22), Color.clear],
+        colors: [accent.primary.opacity(store.widgetHovered ? 0.30 : 0.22), Color.clear],
         center: .topLeading,
         startRadius: 8,
         endRadius: 210
@@ -523,16 +1054,22 @@ struct GlassRingWidgetView: View {
         .strokeBorder(
           LinearGradient(
             colors: [
-              Color.white.opacity(0.36),
-              Color.white.opacity(0.10),
+              Color.white.opacity(store.widgetHovered ? 0.50 : 0.36),
+              accent.primary.opacity(store.widgetHovered ? 0.26 : 0.10),
               Color.white.opacity(0.06),
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
           ),
-          lineWidth: 1
+          lineWidth: store.widgetHovered ? 1.2 : 1.0
         )
     )
+    .scaleEffect(store.widgetHovered ? 1.02 : 1.0)
+    .onHover { hovering in
+      store.setWidgetHovered(hovering)
+    }
+    .animation(.spring(response: 0.30, dampingFraction: 0.70), value: store.widgetHovered)
+    .animation(.spring(response: 0.35, dampingFraction: 0.76), value: store.widgetCompact)
   }
 
   private func headerBar(accent: Color) -> some View {
@@ -665,7 +1202,6 @@ struct GlassRingWidgetView: View {
           .foregroundStyle(.secondary)
       }
 
-      // Dual Glass Metric Tiles
       HStack(spacing: 8) {
         glassTile(
           icon: quotaTileInfo.icon,
@@ -768,6 +1304,7 @@ struct GlassRingWidgetView: View {
         )
         .rotationEffect(.degrees(-90))
         .shadow(color: accent.primary.opacity(0.45), radius: 5, x: 0, y: 0)
+        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: clamped)
 
       Text("\(percent)%")
         .font(.system(size: size * 0.27, weight: .bold, design: .rounded))
@@ -869,7 +1406,7 @@ struct GlassRingWidgetView: View {
   }
 }
 
-// MARK: - Style 2: Neon HUD (Dark Developer Telemetry)
+// MARK: - Style 4: Neon HUD (Dark Developer Telemetry + Hover/Press Spring)
 
 struct NeonHUDWidgetView: View {
   @ObservedObject var store: UsageStore
@@ -891,9 +1428,8 @@ struct NeonHUDWidgetView: View {
         endPoint: .bottomTrailing
       )
 
-      // Top neon ambient sheen
       RadialGradient(
-        colors: [neon.primary.opacity(0.18), Color.clear],
+        colors: [neon.primary.opacity(store.widgetHovered ? 0.26 : 0.18), Color.clear],
         center: .topTrailing,
         startRadius: 4,
         endRadius: 200
@@ -918,16 +1454,22 @@ struct NeonHUDWidgetView: View {
         .strokeBorder(
           LinearGradient(
             colors: [
-              neon.primary.opacity(0.55),
+              neon.primary.opacity(store.widgetHovered ? 0.75 : 0.55),
               Color.white.opacity(0.12),
-              neon.secondary.opacity(0.30),
+              neon.secondary.opacity(store.widgetHovered ? 0.48 : 0.30),
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
           ),
-          lineWidth: 1.1
+          lineWidth: store.widgetHovered ? 1.3 : 1.1
         )
     )
+    .scaleEffect(store.widgetHovered ? 1.02 : 1.0)
+    .onHover { hovering in
+      store.setWidgetHovered(hovering)
+    }
+    .animation(.spring(response: 0.30, dampingFraction: 0.70), value: store.widgetHovered)
+    .animation(.spring(response: 0.35, dampingFraction: 0.76), value: store.widgetCompact)
     .preferredColorScheme(.dark)
   }
 
@@ -1044,7 +1586,6 @@ struct NeonHUDWidgetView: View {
           .foregroundStyle(.white.opacity(0.75))
       }
 
-      // Telemetry rows box
       VStack(alignment: .leading, spacing: 7) {
         if let firstQuota = snap.quotaMeters.first {
           hudRow(
@@ -1134,6 +1675,7 @@ struct NeonHUDWidgetView: View {
           .frame(height: 8)
       }
     }
+    .animation(.spring(response: 0.45, dampingFraction: 0.78), value: litCount)
   }
 
   private func hudChip(_ label: String, _ value: String, color: Color) -> some View {
@@ -1190,7 +1732,7 @@ struct NeonHUDWidgetView: View {
   }
 }
 
-// MARK: - Shared Mini Control Strip
+// MARK: - Shared Mini Control Strip (with Bouncy Press Animation)
 
 struct WidgetControlStrip: View {
   @ObservedObject var store: UsageStore
@@ -1210,7 +1752,7 @@ struct WidgetControlStrip: View {
           .font(.system(size: 10, weight: .semibold))
           .foregroundStyle(tint)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(BouncyButtonStyle())
       .help("สลับสไตล์วิดเจ็ต (ปัจจุบัน: \(store.widgetTheme.displayName))")
 
       Button {
@@ -1220,7 +1762,7 @@ struct WidgetControlStrip: View {
           .font(.system(size: 10, weight: .medium))
           .foregroundStyle(iconColor)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(BouncyButtonStyle())
       .help(store.widgetCompact ? "ขยายวิดเจ็ต" : "ย่อวิดเจ็ต")
 
       Button {
@@ -1230,7 +1772,7 @@ struct WidgetControlStrip: View {
           .font(.system(size: 10, weight: .medium))
           .foregroundStyle(store.widgetAlwaysOnTop ? .orange : iconColor)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(BouncyButtonStyle())
       .help(store.widgetAlwaysOnTop ? "กำลังลอยทับหน้าต่างอื่น" : "วางบน Desktop (คลิกเพื่อลอยทับ)")
 
       Button {
@@ -1240,7 +1782,7 @@ struct WidgetControlStrip: View {
           .font(.system(size: 10, weight: .medium))
           .foregroundStyle(iconColor)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(BouncyButtonStyle())
       .disabled(store.isRefreshing)
       .help("รีเฟรชตอนนี้")
 
@@ -1251,7 +1793,7 @@ struct WidgetControlStrip: View {
           .font(.system(size: 10, weight: .medium))
           .foregroundStyle(iconColor)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(BouncyButtonStyle())
       .help("ซ่อนวิดเจ็ต")
     }
   }
