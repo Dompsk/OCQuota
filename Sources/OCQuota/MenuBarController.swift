@@ -57,7 +57,11 @@ final class MenuBarController: NSObject {
   private var localClickMonitor: Any?
 
   private let panelWidth: CGFloat = 414
-  private let panelHeight: CGFloat = 604
+  private let expandedPanelHeight: CGFloat = 576
+  private let compactPanelHeight: CGFloat = 258
+  private var currentPanelHeight: CGFloat {
+    store.menuDropdownCompact ? compactPanelHeight : expandedPanelHeight
+  }
 
   init(store: UsageStore) {
     self.store = store
@@ -164,7 +168,7 @@ final class MenuBarController: NSObject {
     hosting.view.autoresizingMask = [.width, .height]
     self.hostingController = hosting
 
-    let container = HoverTrackingContainerView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight))
+    let container = HoverTrackingContainerView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: currentPanelHeight))
     container.wantsLayer = true
     container.layer?.backgroundColor = NSColor.clear.cgColor
     hosting.view.frame = container.bounds
@@ -176,7 +180,7 @@ final class MenuBarController: NSObject {
     }
 
     let panel = KeyablePanel(
-      contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight),
+      contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: currentPanelHeight),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
       defer: false
@@ -195,6 +199,11 @@ final class MenuBarController: NSObject {
     return panel
   }
 
+  func resizeDropdownForCurrentMode() {
+    guard let panel = dropdownPanel else { return }
+    positionDropdown(panel)
+  }
+
   private func positionDropdown(_ panel: KeyablePanel) {
     let screen = statusItem.button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -202,13 +211,14 @@ final class MenuBarController: NSObject {
     let buttonFrame = statusItem.button?.window?.frame
       ?? NSRect(x: visible.maxX - 180, y: visible.maxY, width: 100, height: 24)
 
+    let height = currentPanelHeight
     let rawX = buttonFrame.midX - panelWidth / 2
     let clampedX = max(visible.minX + 8, min(rawX, visible.maxX - panelWidth - 8))
     let topY = min(buttonFrame.minY, visible.maxY)
-    let originY = topY - panelHeight
+    let originY = topY - height
 
     panel.setFrame(
-      NSRect(x: round(clampedX), y: round(originY), width: panelWidth, height: panelHeight),
+      NSRect(x: round(clampedX), y: round(originY), width: panelWidth, height: height),
       display: true,
       animate: false
     )
@@ -303,7 +313,8 @@ struct MenuBarDropdownWrapperView: View {
 
         QuotaPopoverView(store: store)
       }
-      .frame(width: 382)
+      .frame(width: store.menuDropdownCompact ? 344 : 382)
+      .fixedSize(horizontal: false, vertical: true)
       .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -320,11 +331,12 @@ struct MenuBarDropdownWrapperView: View {
             lineWidth: 1
           )
       )
-      .shadow(color: Color.black.opacity(0.45), radius: 18, x: 0, y: 10)
+      .shadow(color: Color.black.opacity(0.45), radius: 16, x: 0, y: 8)
       .scaleEffect(x: shown ? 1.0 : 0.88, y: shown ? 1.0 : 0.74, anchor: .top)
       .offset(y: shown ? 6 : -14)
       .opacity(shown ? 1.0 : 0.0)
       .animation(.spring(response: 0.34, dampingFraction: 0.72), value: shown)
+      .animation(.spring(response: 0.32, dampingFraction: 0.76), value: store.menuDropdownCompact)
 
       Spacer(minLength: 0)
     }

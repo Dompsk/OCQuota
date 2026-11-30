@@ -34,7 +34,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
-    menuBarController = MenuBarController(store: store)
+    let controller = MenuBarController(store: store)
+    menuBarController = controller
+    store.onMenuDropdownSizeChanged = { [weak controller] in
+      controller?.resizeDropdownForCurrentMode()
+    }
   }
 }
 
@@ -55,41 +59,139 @@ struct QuotaPopoverView: View {
   private var snap: UsageSnapshot { store.snapshot }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 11) {
+    VStack(alignment: .leading, spacing: store.menuDropdownCompact ? 9 : 11) {
       headerSection
 
-      Picker("", selection: $store.selectedTab) {
-        ForEach(PopoverTab.allCases) { tab in
-          Text(tab.rawValue).tag(tab)
-        }
-      }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-
-      ScrollView(.vertical, showsIndicators: false) {
-        VStack(alignment: .leading, spacing: 10) {
-          if let error = snap.errorMessage, store.selectedTab == .opencode {
-            errorCard(error)
-          }
-
-          switch store.selectedTab {
-          case .opencode:
-            openCodeTabContent
-          case .providers:
-            providersTabContent
-          case .otherTools:
-            otherToolsTabContent
+      if store.menuDropdownCompact {
+        compactDropdownContent
+      } else {
+        Picker("", selection: $store.selectedTab) {
+          ForEach(PopoverTab.allCases) { tab in
+            Text(tab.rawValue).tag(tab)
           }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+
+        ScrollView(.vertical, showsIndicators: false) {
+          VStack(alignment: .leading, spacing: 10) {
+            if let error = snap.errorMessage, store.selectedTab == .opencode {
+              errorCard(error)
+            }
+
+            switch store.selectedTab {
+            case .opencode:
+              openCodeTabContent
+            case .providers:
+              providersTabContent
+            case .otherTools:
+              otherToolsTabContent
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 390)
       }
-      .frame(height: 410)
 
       Divider()
       footerSection
     }
-    .padding(14)
-    .frame(width: 380)
+    .padding(store.menuDropdownCompact ? 12 : 14)
+    .frame(width: store.menuDropdownCompact ? 344 : 382)
+  }
+
+  private var compactDropdownContent: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if let error = snap.errorMessage {
+        errorCard(error)
+      } else if snap.limit > 0 {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(alignment: .firstTextBaseline) {
+            Text(snap.sessionName.isEmpty ? "OpenCode" : snap.sessionName)
+              .font(.caption.weight(.semibold))
+              .lineLimit(1)
+              .truncationMode(.tail)
+            Spacer(minLength: 6)
+            if !snap.modelName.isEmpty {
+              Text(snap.modelName)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+          }
+
+          HStack(alignment: .firstTextBaseline) {
+            Text(ContextMath.grouped(snap.remaining))
+              .font(.title2.bold())
+              .foregroundStyle(levelColor(snap.level))
+              .monospacedDigit()
+            Text("tokens เหลือ")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            Spacer()
+            Text("\(snap.remainingPercent)%")
+              .font(.headline.bold())
+              .foregroundStyle(levelColor(snap.level))
+              .monospacedDigit()
+          }
+
+          progressBar(
+            ratio: Double(snap.used) / Double(max(1, snap.limit)),
+            tint: levelColor(snap.level)
+          )
+
+          HStack(spacing: 6) {
+            Text("ใช้ \(ContextMath.compactCount(snap.used)) / \(ContextMath.compactCount(snap.limit))")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
+            if let tok = snap.lastTokens, let hit = ContextMath.cacheHitPercent(tokens: tok), hit > 0 {
+              Text("Cache \(hit)%")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.mint)
+                .monospacedDigit()
+            }
+            Spacer()
+            Button(store.copiedCompact ? "คัดลอกแล้ว ✓" : "/compact") {
+              store.copyCompactCommand()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+          }
+        }
+        .padding(9)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+      } else {
+        Text(snap.detail)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+
+      // Compact single-row summary for OpenRouter / Today / Antigravity
+      HStack(spacing: 8) {
+        if let orCard = snap.providers.first(where: { $0.id == "openrouter" && $0.isOnline }),
+           let pct = orCard.progressRemainingPercent
+        {
+          Label("OR \(pct)%", systemImage: "network")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        if let daily = snap.dailyUsage {
+          Label("วันนี้ \(ContextMath.compactCount(daily.tokens.totalTokens))", systemImage: "clock.arrow.circlepath")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        if store.agStatus.resetAt != nil {
+          Label("AG \(store.agStatus.isResetDue ? "✓" : "5h")", systemImage: "sparkles")
+            .font(.caption2)
+            .foregroundStyle(.indigo)
+        }
+        Spacer()
+      }
+      .padding(.horizontal, 2)
+    }
   }
 
   // MARK: - Header
@@ -116,6 +218,17 @@ struct QuotaPopoverView: View {
           .foregroundStyle(.secondary)
           .monospacedDigit()
       }
+      Button {
+        store.toggleMenuDropdownCompact()
+      } label: {
+        Image(systemName: store.menuDropdownCompact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+          .font(.system(size: 10, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .padding(4)
+          .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+      }
+      .buttonStyle(BouncyButtonStyle())
+      .help(store.menuDropdownCompact ? "ขยายหน้าต่างเต็ม" : "ย่อหน้าต่างให้กะทัดรัด")
     }
   }
 
@@ -1009,6 +1122,8 @@ final class UsageStore: ObservableObject {
   @Published var islandAlignLeading: Bool = false
   @Published var menuDropdownShown: Bool = false
   @Published var menuDropdownPinned: Bool = false
+  @Published var menuDropdownCompact: Bool
+  var onMenuDropdownSizeChanged: (() -> Void)?
   @Published var menuBarDisplayMode: MenuBarDisplayMode
   @Published var notifyLowContext: Bool
   @Published private(set) var launchAtLogin: Bool
@@ -1035,6 +1150,7 @@ final class UsageStore: ObservableObject {
   private let themeKey = "OCQuota.widgetTheme"
   private let notchPromoAppliedKey = "OCQuota.v21NotchActivated"
   private let opacityKey = "OCQuota.widgetOpacity"
+  private let menuDropdownCompactKey = "OCQuota.menuDropdownCompact"
   private let menuModeKey = "OCQuota.menuBarDisplayMode"
   private let lowCtxNotifyKey = "OCQuota.notifyLowContext"
   private let agModelKey = "OCQuota.agSelectedModel"
@@ -1098,6 +1214,7 @@ final class UsageStore: ObservableObject {
     self.widgetCompact = savedCompact
     self.widgetTheme = savedTheme
     self.widgetOpacity = max(0.5, min(1.0, savedOpacity))
+    self.menuDropdownCompact = defaults.bool(forKey: menuDropdownCompactKey)
     self.menuBarDisplayMode = savedMenuMode
     self.notifyLowContext = savedLowCtxNotify
     self.launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -1287,6 +1404,14 @@ final class UsageStore: ObservableObject {
     UserDefaults.standard.set(widgetCompact, forKey: compactKey)
     DispatchQueue.main.async { [weak self] in
       self?.widgetController?.applySettings()
+    }
+  }
+
+  func toggleMenuDropdownCompact() {
+    menuDropdownCompact.toggle()
+    UserDefaults.standard.set(menuDropdownCompact, forKey: menuDropdownCompactKey)
+    DispatchQueue.main.async { [weak self] in
+      self?.onMenuDropdownSizeChanged?()
     }
   }
 
