@@ -319,35 +319,26 @@ struct MenuBarDropdownWrapperView: View {
         // 1. Frosted blur layer
         GlassBackground(material: .hudWindow)
 
-        // 2. Deep Obsidian Smoked Black Glass tint (or lighter frosted glass)
+        // 2. Pure Obsidian Monochrome Black Glass (no colored neon aura)
         if isBlackGlass {
           LinearGradient(
             colors: [
-              Color.black.opacity(0.88),
-              Color(red: 0.02, green: 0.02, blue: 0.03).opacity(0.92),
+              Color.black.opacity(0.90),
+              Color(red: 0.02, green: 0.02, blue: 0.025).opacity(0.94),
             ],
             startPoint: .top,
             endPoint: .bottom
           )
           .allowsHitTesting(false)
 
-          // Very subtle top specular glass glint
+          // Crisp subtle white top-edge glass reflection only
           LinearGradient(
             colors: [
-              Color.white.opacity(0.08),
+              Color.white.opacity(0.07),
               Color.clear,
             ],
             startPoint: .top,
-            endPoint: UnitPoint(x: 0.5, y: 0.22)
-          )
-          .allowsHitTesting(false)
-
-          // Whisper of status aura in corner
-          RadialGradient(
-            colors: [auraColor.opacity(0.10), Color.clear],
-            center: .topLeading,
-            startRadius: 6,
-            endRadius: 200
+            endPoint: UnitPoint(x: 0.5, y: 0.20)
           )
           .allowsHitTesting(false)
         } else {

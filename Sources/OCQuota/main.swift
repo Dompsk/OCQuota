@@ -410,7 +410,7 @@ struct QuotaPopoverView: View {
 
           Spacer()
 
-          Text("v2.7 · Black Glass")
+          Text("v2.8 · Monochrome")
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
@@ -482,7 +482,7 @@ struct QuotaPopoverView: View {
             if let tok = snap.lastTokens, let hit = ContextMath.cacheHitPercent(tokens: tok), hit > 0 {
               Text("Cache \(hit)%")
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(.mint)
+                .foregroundStyle(store.popoverTheme == .blackGlass ? Color.white.opacity(0.75) : .mint)
                 .monospacedDigit()
             }
             Spacer()
@@ -520,7 +520,7 @@ struct QuotaPopoverView: View {
         if store.agStatus.resetAt != nil {
           Label("AG \(store.agStatus.isResetDue ? "✓" : "5h")", systemImage: "sparkles")
             .font(.caption2)
-            .foregroundStyle(.indigo)
+            .foregroundStyle(store.popoverTheme == .blackGlass ? Color.white.opacity(0.72) : .indigo)
         }
         Spacer()
       }
@@ -611,6 +611,7 @@ struct QuotaPopoverView: View {
   }
 
   private var statusBadge: some View {
+    let isBlack = store.popoverTheme == .blackGlass
     let color: Color
     let text: String
     if snap.errorMessage != nil {
@@ -619,10 +620,10 @@ struct QuotaPopoverView: View {
     } else {
       switch snap.sessionStatus {
       case .active:
-        color = .green
+        color = isBlack ? Color.white.opacity(0.90) : .green
         text = "กำลังทำงาน"
       case .recent:
-        color = .cyan
+        color = isBlack ? Color.white.opacity(0.75) : .cyan
         text = store.selectedSessionID == nil ? "ล่าสุด" : "เลือกเอง"
       case .none:
         color = .secondary
@@ -633,8 +634,7 @@ struct QuotaPopoverView: View {
     return HStack(spacing: 4) {
       Circle()
         .fill(color)
-        .frame(width: 6, height: 6)
-        .shadow(color: color.opacity(0.75), radius: 3)
+        .frame(width: 5.5, height: 5.5)
       Text(text)
         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
         .foregroundStyle(color)
@@ -643,8 +643,8 @@ struct QuotaPopoverView: View {
     .fixedSize()
     .padding(.horizontal, 8)
     .padding(.vertical, 3)
-    .background(color.opacity(0.15), in: Capsule())
-    .overlay(Capsule().strokeBorder(color.opacity(0.28), lineWidth: 0.7))
+    .background(Color.white.opacity(isBlack ? 0.08 : 0.14), in: Capsule())
+    .overlay(Capsule().strokeBorder(Color.white.opacity(isBlack ? 0.14 : 0.24), lineWidth: 0.7))
   }
 
   private func errorCard(_ message: String) -> some View {
@@ -757,12 +757,13 @@ struct QuotaPopoverView: View {
               .monospacedDigit()
           }
           if let tokens = snap.lastTokens, let cacheHit = ContextMath.cacheHitPercent(tokens: tokens), cacheHit > 0 {
+            let isBlack = store.popoverTheme == .blackGlass
             Text("Cache Hit \(cacheHit)%")
               .font(.caption2.weight(.medium))
-              .foregroundStyle(.mint)
+              .foregroundStyle(isBlack ? Color.white.opacity(0.80) : .mint)
               .padding(.horizontal, 5)
               .padding(.vertical, 1)
-              .background(Color.mint.opacity(0.14), in: Capsule())
+              .background((isBlack ? Color.white : Color.mint).opacity(0.12), in: Capsule())
               .monospacedDigit()
           }
         }
@@ -1457,6 +1458,7 @@ struct QuotaPopoverView: View {
 
   private func progressBar(ratio: Double, tint: Color) -> some View {
     let clamped = max(0.0, min(1.0, ratio))
+    let isBlack = store.popoverTheme == .blackGlass
     return GeometryReader { geo in
       ZStack(alignment: .leading) {
         Capsule()
@@ -1470,14 +1472,21 @@ struct QuotaPopoverView: View {
             )
           )
           .frame(width: max(clamped > 0 ? 6 : 0, geo.size.width * clamped))
-          .shadow(color: tint.opacity(0.55), radius: 4, x: 0, y: 0)
+          .shadow(color: isBlack ? Color.clear : tint.opacity(0.55), radius: 4, x: 0, y: 0)
           .animation(.spring(response: 0.45, dampingFraction: 0.78), value: clamped)
       }
     }
-    .frame(height: 6.5)
+    .frame(height: 6)
   }
 
   private func levelColor(_ level: UsageLevel) -> Color {
+    if store.popoverTheme == .blackGlass {
+      switch level {
+      case .normal: return Color.white.opacity(0.94)
+      case .warning: return Color.white.opacity(0.75)
+      case .critical: return Color(red: 1.0, green: 0.42, blue: 0.42)
+      }
+    }
     switch level {
     case .normal: return .green
     case .warning: return .orange
@@ -1486,6 +1495,10 @@ struct QuotaPopoverView: View {
   }
 
   private func quotaColor(remainingPercent: Int, limited: Bool) -> Color {
+    if store.popoverTheme == .blackGlass {
+      if limited || remainingPercent < 10 { return Color(red: 1.0, green: 0.42, blue: 0.42) }
+      return Color.white.opacity(0.90)
+    }
     if limited || remainingPercent < 10 { return .red }
     if remainingPercent <= 30 { return .orange }
     return .green
