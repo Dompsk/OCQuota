@@ -114,6 +114,9 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
   private unowned let store: UsageStore
   private var collapseWorkItem: DispatchWorkItem?
   private var isProgrammaticFrameChange = false
+  private var hiddenForFullScreen = false
+  nonisolated(unsafe) private var spaceObserver: NSObjectProtocol?
+  nonisolated(unsafe) private var appActivateObserver: NSObjectProtocol?
 
   private let xKey = "OCQuota.widgetOriginX"
   private let yKey = "OCQuota.widgetOriginY"
@@ -129,12 +132,100 @@ final class WidgetWindowController: NSObject, NSWindowDelegate {
   init(store: UsageStore) {
     self.store = store
     super.init()
+    installFullScreenObservers()
+  }
+
+  deinit {
+    let center = NSWorkspace.shared.notificationCenter
+    if let o = spaceObserver { center.removeObserver(o) }
+    if let o = appActivateObserver { center.removeObserver(o) }
+  }
+
+  private func installFullScreenObservers() {
+    let center = NSWorkspace.shared.notificationCenter
+    spaceObserver = center.addObserver(
+      forName: NSWorkspace.activeSpaceDidChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.refreshFullScreenVisibility()
+      }
+    }
+    appActivateObserver = center.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.refreshFullScreenVisibility()
+      }
+    }
+  }
+
+  func refreshFullScreenVisibility() {
+    guard store.widgetVisible else {
+      hiddenForFullScreen = false
+      return
+    }
+    guard store.widgetAutoHideFullScreen else {
+      if hiddenForFullScreen {
+        hiddenForFullScreen = false
+        show()
+      }
+      return
+    }
+    let isFull = Self.isFrontmostAppFullScreen()
+    if isFull && !hiddenForFullScreen {
+      hiddenForFullScreen = true
+      hide()
+    } else if !isFull && hiddenForFullScreen {
+      hiddenForFullScreen = false
+      show()
+    }
+  }
+
+  private static func isFrontmostAppFullScreen() -> Bool {
+    guard let frontApp = NSWorkspace.shared.frontmostApplication else { return false }
+    let bundleID = frontApp.bundleIdentifier ?? ""
+    if bundleID == "com.apple.finder" || bundleID == Bundle.main.bundleIdentifier {
+      return false
+    }
+    let pid = frontApp.processIdentifier
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+      return false
+    }
+    let screenFrames = NSScreen.screens.map(\.frame)
+    for win in list {
+      guard let ownerPID = win[kCGWindowOwnerPID as String] as? Int32, ownerPID == pid,
+            let layer = win[kCGWindowLayer as String] as? Int, layer == 0,
+            let boundsDict = win[kCGWindowBounds as String] as? [String: Any],
+            let x = boundsDict["X"] as? CGFloat,
+            let y = boundsDict["Y"] as? CGFloat,
+            let w = boundsDict["Width"] as? CGFloat,
+            let h = boundsDict["Height"] as? CGFloat
+      else { continue }
+      for sf in screenFrames {
+        // Native macOS full-screen window covers the entire display width & height (within 2pt tolerance)
+        if abs(w - sf.width) <= 2 && abs(h - sf.height) <= 2 && abs(x - sf.origin.x) <= 2 && y <= 2 {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   func sync() {
     if store.widgetVisible {
-      show()
+      if store.widgetAutoHideFullScreen && Self.isFrontmostAppFullScreen() {
+        hiddenForFullScreen = true
+        hide()
+      } else {
+        hiddenForFullScreen = false
+        show()
+      }
     } else {
+      hiddenForFullScreen = false
       hide()
     }
   }
@@ -674,7 +765,7 @@ struct DynamicIslandPillView: View {
             icon: "sparkles",
             iconColor: Color(red: 0.56, green: 0.62, blue: 1.0),
             title: "Antigravity · \(store.agSelectedModel)",
-            value: store.agManualRemainingPercent.map { "\($0)%" } ?? (store.agStatus.isResetDue ? "พร้อม" : "5h"),
+            value: store.agPercentDisplayShort,
             sub: "↻ \(shortReset(store.agStatus.resetText))"
           )
         }

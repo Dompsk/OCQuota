@@ -70,6 +70,18 @@ public enum UsageLevel: Equatable, Sendable {
   case critical
 }
 
+public struct ContextBurnRate: Equatable, Sendable {
+  public let avgTokensPerTurn: Int
+  public let estimatedTurnsRemaining: Int
+  public let sampleCount: Int
+
+  public init(avgTokensPerTurn: Int, estimatedTurnsRemaining: Int, sampleCount: Int) {
+    self.avgTokensPerTurn = avgTokensPerTurn
+    self.estimatedTurnsRemaining = estimatedTurnsRemaining
+    self.sampleCount = sampleCount
+  }
+}
+
 public enum ContextMath {
   public static func used(tokens: TokenUsage) -> Int {
     tokens.promptTokens
@@ -129,6 +141,63 @@ public enum ContextMath {
 
   public static func lastAssistantTokens(in response: ContextResponse) -> TokenUsage? {
     response.data.last { $0.type == "assistant" && $0.tokens != nil }?.tokens
+  }
+
+  /// Estimates how many assistant turns remain before the context window fills up,
+  /// based on prompt growth across assistant turns since the last compaction.
+  public static func burnRate(in response: ContextResponse, remaining: Int) -> ContextBurnRate? {
+    let promptHistory: [Int] = response.data.compactMap { msg in
+      guard msg.type == "assistant", let tok = msg.tokens else { return nil }
+      let u = used(tokens: tok)
+      return u > 0 ? u : nil
+    }
+    guard !promptHistory.isEmpty else { return nil }
+
+    // Keep only the segment after the most recent compaction drop (when prompt size shrinks significantly)
+    var segment: [Int] = []
+    for val in promptHistory {
+      if let prev = segment.last, val < Int(Double(prev) * 0.75) {
+        segment = [val]
+      } else {
+        segment.append(val)
+      }
+    }
+
+    let safeRemaining = max(0, remaining)
+    if segment.count >= 2 {
+      let recent = Array(segment.suffix(7))
+      var deltas: [Int] = []
+      for idx in 1..<recent.count {
+        let delta = recent[idx] - recent[idx - 1]
+        if delta > 0 {
+          deltas.append(delta)
+        }
+      }
+      let avgDelta: Int
+      if !deltas.isEmpty {
+        avgDelta = max(1, deltas.reduce(0, +) / deltas.count)
+      } else {
+        let span = max(1, recent.last! - recent.first!)
+        avgDelta = max(1, span / max(1, recent.count - 1))
+      }
+      let turnsLeft = max(0, safeRemaining / avgDelta)
+      return ContextBurnRate(
+        avgTokensPerTurn: avgDelta,
+        estimatedTurnsRemaining: turnsLeft,
+        sampleCount: deltas.isEmpty ? 1 : deltas.count
+      )
+    }
+
+    // Single turn so far: use first turn prompt size as rough baseline if meaningful
+    if let only = segment.first, only >= 1_000 {
+      let turnsLeft = max(0, safeRemaining / only)
+      return ContextBurnRate(
+        avgTokensPerTurn: only,
+        estimatedTurnsRemaining: turnsLeft,
+        sampleCount: 1
+      )
+    }
+    return nil
   }
 
   public static func contextLimit(

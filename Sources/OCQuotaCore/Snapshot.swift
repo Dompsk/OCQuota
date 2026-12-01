@@ -476,6 +476,9 @@ public struct AntigravityActivityInfo: Equatable, Sendable {
   public let earliestActivityInWindow: Date?
   public let lastActivityAt: Date?
   public let sessionsInWindow: Int
+  public let turnsInWindow: Int
+  public let tokensInWindow: Int
+  public let detectedModel: String?
 
   public init(
     isInstalled: Bool = false,
@@ -483,7 +486,10 @@ public struct AntigravityActivityInfo: Equatable, Sendable {
     installedSummary: String = "",
     earliestActivityInWindow: Date? = nil,
     lastActivityAt: Date? = nil,
-    sessionsInWindow: Int = 0
+    sessionsInWindow: Int = 0,
+    turnsInWindow: Int = 0,
+    tokensInWindow: Int = 0,
+    detectedModel: String? = nil
   ) {
     self.isInstalled = isInstalled
     self.isRunning = isRunning
@@ -491,6 +497,31 @@ public struct AntigravityActivityInfo: Equatable, Sendable {
     self.earliestActivityInWindow = earliestActivityInWindow
     self.lastActivityAt = lastActivityAt
     self.sessionsInWindow = sessionsInWindow
+    self.turnsInWindow = turnsInWindow
+    self.tokensInWindow = tokensInWindow
+    self.detectedModel = detectedModel
+  }
+}
+
+public struct AntigravityQuotaEstimate: Equatable, Sendable {
+  public let percent: Int
+  public let isEstimated: Bool
+  public let isCalibrated: Bool
+  public let turnsUsedInWindow: Int
+  public let referenceTurns: Int
+
+  public init(
+    percent: Int,
+    isEstimated: Bool,
+    isCalibrated: Bool,
+    turnsUsedInWindow: Int,
+    referenceTurns: Int
+  ) {
+    self.percent = percent
+    self.isEstimated = isEstimated
+    self.isCalibrated = isCalibrated
+    self.turnsUsedInWindow = turnsUsedInWindow
+    self.referenceTurns = referenceTurns
   }
 }
 
@@ -597,6 +628,53 @@ public enum AntigravityTracker {
     }
     return cal.date(byAdding: .day, value: 1, to: todayCandidate) ?? todayCandidate.addingTimeInterval(86_400)
   }
+
+  /// Auto-estimates remaining Antigravity quota % from real 5-hour transcript turns,
+  /// optionally anchored to a user calibration point so it keeps decreasing naturally as new turns happen.
+  public static func estimateRemainingPercent(
+    turnsInWindow: Int,
+    referenceTurns: Int,
+    calibratedPercent: Int?,
+    calibratedTurnsAtSet: Int?,
+    isResetDue: Bool
+  ) -> AntigravityQuotaEstimate {
+    let safeRef = max(10, referenceTurns)
+    let safeTurns = max(0, turnsInWindow)
+
+    if isResetDue {
+      return AntigravityQuotaEstimate(
+        percent: 100,
+        isEstimated: true,
+        isCalibrated: false,
+        turnsUsedInWindow: 0,
+        referenceTurns: safeRef
+      )
+    }
+
+    if let calPct = calibratedPercent {
+      let baseTurns = calibratedTurnsAtSet ?? safeTurns
+      let deltaTurns = max(0, safeTurns - baseTurns)
+      let deltaPct = Int((Double(deltaTurns) / Double(safeRef) * 100.0).rounded())
+      let adjusted = max(0, min(100, calPct - deltaPct))
+      return AntigravityQuotaEstimate(
+        percent: adjusted,
+        isEstimated: deltaTurns > 0,
+        isCalibrated: true,
+        turnsUsedInWindow: safeTurns,
+        referenceTurns: safeRef
+      )
+    }
+
+    let ratio = Double(safeTurns) / Double(safeRef)
+    let remaining = max(0, min(100, Int(((1.0 - ratio) * 100.0).rounded())))
+    return AntigravityQuotaEstimate(
+      percent: remaining,
+      isEstimated: true,
+      isCalibrated: false,
+      turnsUsedInWindow: safeTurns,
+      referenceTurns: safeRef
+    )
+  }
 }
 
 public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
@@ -660,6 +738,7 @@ public struct UsageSnapshot: Sendable {
   public let remainingPercent: Int
   public let lastTokens: TokenUsage?
   public let sessionTotalTokens: TokenUsage?
+  public let burnRate: ContextBurnRate?
   public let level: UsageLevel
   public let availableSessions: [SessionChoice]
   public let quotaMeters: [QuotaMeterDisplay]
@@ -688,6 +767,7 @@ public struct UsageSnapshot: Sendable {
     remainingPercent: Int = 0,
     lastTokens: TokenUsage? = nil,
     sessionTotalTokens: TokenUsage? = nil,
+    burnRate: ContextBurnRate? = nil,
     level: UsageLevel,
     availableSessions: [SessionChoice] = [],
     quotaMeters: [QuotaMeterDisplay] = [],
@@ -715,6 +795,7 @@ public struct UsageSnapshot: Sendable {
     self.remainingPercent = remainingPercent
     self.lastTokens = lastTokens
     self.sessionTotalTokens = sessionTotalTokens
+    self.burnRate = burnRate
     self.level = level
     self.availableSessions = availableSessions
     self.quotaMeters = quotaMeters
@@ -1009,6 +1090,7 @@ public enum SnapshotBuilder {
     let used = ContextMath.used(tokens: lastTokens)
     let remaining = ContextMath.remaining(contextLimit: limit, tokens: lastTokens)
     let pct = ContextMath.remainingPercent(remaining: remaining, limit: limit)
+    let burnRate = context.flatMap { ContextMath.burnRate(in: $0, remaining: remaining) }
 
     return UsageSnapshot(
       title: "OC \(ContextMath.menuTitle(remaining)) · \(pct)%",
@@ -1024,6 +1106,7 @@ public enum SnapshotBuilder {
       remainingPercent: pct,
       lastTokens: lastTokens,
       sessionTotalTokens: chosenDetail?.tokens,
+      burnRate: burnRate,
       level: ContextMath.level(remaining: remaining, limit: limit),
       availableSessions: choices,
       quotaMeters: resolvedQuotaMeters,

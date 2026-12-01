@@ -355,9 +355,31 @@ public enum LocalToolInspector {
     let active: String?
   }
 
+  private struct AGTranscriptEntry: Decodable {
+    let type: String?
+    let createdAt: String?
+    let model: String?
+    let inputTokens: Int?
+    let outputTokens: Int?
+    let cacheReadTokens: Int?
+
+    enum CodingKeys: String, CodingKey {
+      case type
+      case createdAt = "created_at"
+      case model
+      case inputTokens = "input_tokens"
+      case outputTokens = "output_tokens"
+      case cacheReadTokens = "cache_read_tokens"
+    }
+  }
+
   public static func scanAntigravityActivity(now: Date = Date()) -> AntigravityActivityInfo {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    return scanAntigravityActivity(brainDir: "\(home)/.gemini/antigravity/brain", now: now)
+  }
+
+  public static func scanAntigravityActivity(brainDir: String, now: Date = Date()) -> AntigravityActivityInfo {
     let fm = FileManager.default
-    let home = fm.homeDirectoryForCurrentUser.path
     let runningNames = Set(
       NSWorkspace.shared.runningApplications.compactMap { $0.localizedName?.lowercased() }
     )
@@ -367,12 +389,20 @@ public enum LocalToolInspector {
     let apps = [hasAGApp ? "App" : nil, hasAGIDE ? "IDE" : nil].compactMap { $0 }.joined(separator: " + ")
     let summary = apps.isEmpty ? (agRunning ? "กำลังทำงานบนเครื่อง" : "ยังไม่ได้ติดตั้ง") : "Antigravity \(apps)"
 
-    // Estimate rolling 5-hour window from local ~/.gemini/antigravity/brain session timestamps
-    let brainDir = "\(home)/.gemini/antigravity/brain"
+    // Estimate rolling 5-hour window & turn count from local ~/.gemini/antigravity/brain transcripts
     let windowStart = now.addingTimeInterval(-AntigravityTracker.rollingWindowSeconds)
     var earliest: Date?
     var latest: Date?
-    var count = 0
+    var sessionCount = 0
+    var turnsCount = 0
+    var tokensSum = 0
+    var latestModel: String?
+    var latestModelDate: Date?
+
+    let isoPlain = ISO8601DateFormatter()
+    isoPlain.formatOptions = [.withInternetDateTime]
+    let isoFrac = ISO8601DateFormatter()
+    isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
     if let entries = try? fm.contentsOfDirectory(atPath: brainDir) {
       for entry in entries where !entry.hasPrefix(".") {
@@ -392,9 +422,41 @@ public enum LocalToolInspector {
         }
 
         guard let m = modDate, m >= windowStart && m <= now.addingTimeInterval(60) else { continue }
-        count += 1
-        if earliest == nil || m < earliest! { earliest = m }
-        if latest == nil || m > latest! { latest = m }
+        sessionCount += 1
+
+        var parsedAnyTurnInFile = false
+        if let attrs = try? fm.attributesOfItem(atPath: transcriptPath),
+           let size = (attrs[.size] as? NSNumber)?.intValue,
+           size > 0 && size <= 10 * 1024 * 1024,
+           let data = fm.contents(atPath: transcriptPath),
+           let text = String(data: data, encoding: .utf8)
+        {
+          for rawLine in text.split(separator: "\n") {
+            guard rawLine.contains("PLANNER_RESPONSE"),
+                  let lineData = rawLine.data(using: .utf8),
+                  let item = try? JSONDecoder().decode(AGTranscriptEntry.self, from: lineData),
+                  item.type == "PLANNER_RESPONSE",
+                  let rawTS = item.createdAt,
+                  let ts = isoFrac.date(from: rawTS) ?? isoPlain.date(from: rawTS),
+                  ts >= windowStart && ts <= now.addingTimeInterval(60)
+            else { continue }
+
+            parsedAnyTurnInFile = true
+            turnsCount += 1
+            tokensSum += (item.inputTokens ?? 0) + (item.outputTokens ?? 0) + (item.cacheReadTokens ?? 0)
+            if earliest == nil || ts < earliest! { earliest = ts }
+            if latest == nil || ts > latest! { latest = ts }
+            if let model = item.model, !model.isEmpty, latestModelDate == nil || ts >= latestModelDate! {
+              latestModel = model
+              latestModelDate = ts
+            }
+          }
+        }
+
+        if !parsedAnyTurnInFile {
+          if earliest == nil || m < earliest! { earliest = m }
+          if latest == nil || m > latest! { latest = m }
+        }
       }
     }
 
@@ -404,7 +466,10 @@ public enum LocalToolInspector {
       installedSummary: summary,
       earliestActivityInWindow: earliest,
       lastActivityAt: latest,
-      sessionsInWindow: count
+      sessionsInWindow: sessionCount,
+      turnsInWindow: turnsCount,
+      tokensInWindow: tokensSum,
+      detectedModel: latestModel
     )
   }
 

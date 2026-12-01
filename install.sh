@@ -14,9 +14,17 @@ if pgrep -x OCQuota >/dev/null 2>&1; then
   sleep 0.5
 fi
 
-mkdir -p "$CONTENTS/MacOS"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$ROOT/.build/release/OCQuota" "$CONTENTS/MacOS/OCQuota"
 chmod +x "$CONTENTS/MacOS/OCQuota"
+
+if [[ ! -f "$ROOT/Resources/AppIcon.icns" && -f "$ROOT/scripts/generate_icon.swift" ]]; then
+  echo "Generating AppIcon.icns..."
+  swift "$ROOT/scripts/generate_icon.swift" "$ROOT/Resources/AppIcon.icns"
+fi
+if [[ -f "$ROOT/Resources/AppIcon.icns" ]]; then
+  cp "$ROOT/Resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+fi
 
 cat > "$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,12 +39,14 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <string>local.dev.OCQuota</string>
   <key>CFBundleExecutable</key>
   <string>OCQuota</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
-  <string>23</string>
+  <string>24</string>
   <key>CFBundleShortVersionString</key>
-  <string>3.0.0</string>
+  <string>3.1.0</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>

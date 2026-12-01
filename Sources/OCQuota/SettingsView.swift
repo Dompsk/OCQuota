@@ -72,6 +72,26 @@ struct SettingsContentView: View {
           store.setMenuHoverToOpen(newValue)
         }
 
+        Toggle(isOn: $store.menuBarShowRing) {
+          Text(store.t("แสดงไอคอนวงแหวนบนแถบเมนู", "Show mini ring icon in menu bar"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.menuBarShowRing) { _, newValue in
+          store.setMenuBarShowRing(newValue)
+        }
+
+        Toggle(isOn: $store.globalHotkeyEnabled) {
+          Text(store.t("คีย์ลัดเรียกเปิดจากทุกแอป (⌥⇧O)", "Global hotkey from any app (⌥⇧O)"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.globalHotkeyEnabled) { _, newValue in
+          store.setGlobalHotkeyEnabled(newValue)
+        }
+
         Toggle(isOn: $store.menuDropdownCompact) {
           Text(store.t("แสดงหน้าต่างแถบเมนูแบบย่อ", "Compact dropdown view"))
             .font(.caption)
@@ -184,6 +204,16 @@ struct SettingsContentView: View {
           .onChange(of: store.widgetCompact) { _, newValue in
             store.setWidgetCompact(newValue)
           }
+        }
+
+        Toggle(isOn: $store.widgetAutoHideFullScreen) {
+          Text(store.t("ซ่อนวิดเจ็ตอัตโนมัติเมื่อเปิดเต็มจอ", "Auto-hide widget in full-screen"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.widgetAutoHideFullScreen) { _, newValue in
+          store.setWidgetAutoHideFullScreen(newValue)
         }
 
         HStack {
@@ -336,6 +366,40 @@ struct SettingsContentView: View {
         .toggleStyle(.switch)
         .controlSize(.mini)
 
+        Divider().opacity(0.35)
+
+        HStack(spacing: 8) {
+          Button {
+            store.checkForUpdates(manual: true)
+          } label: {
+            if store.isCheckingUpdates {
+              Text(store.t("กำลังเช็ค…", "Checking…"))
+            } else {
+              Text(store.t("เช็คอัปเดต", "Check Updates"))
+            }
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.mini)
+          .disabled(store.isCheckingUpdates)
+
+          if let upd = store.latestUpdate, upd.isUpdateAvailable {
+            Button(store.t("อัปเดตเป็น v\(upd.latestVersion) ↗", "Update v\(upd.latestVersion) ↗")) {
+              if let url = URL(string: upd.releaseURL) {
+                NSWorkspace.shared.open(url)
+              }
+            }
+            .buttonStyle(.link)
+            .font(.caption2.weight(.semibold))
+          } else if let note = store.updateCheckNote {
+            Text(note)
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+
+          Spacer()
+        }
+
         HStack(spacing: 8) {
           Button(store.t("รีสตาร์ทแอป", "Restart")) {
             store.restartApp()
@@ -351,7 +415,7 @@ struct SettingsContentView: View {
 
           Spacer()
 
-          Text("v3.0 · SSE")
+          Text("v\(UsageStore.appVersion) · SSE")
             .font(.caption2)
             .foregroundStyle(.secondary)
         }

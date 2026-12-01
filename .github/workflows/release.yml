@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build & Publish macOS App (.zip)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: swift run OCQuotaTests
+
+      - name: Build release binary
+        run: swift build -c release
+
+      - name: Generate App Icon (.icns)
+        run: swift scripts/generate_icon.swift Resources/AppIcon.icns
+
+      - name: Package OCQuota.app and zip
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          APP="dist/OCQuota.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp .build/release/OCQuota "$APP/Contents/MacOS/OCQuota"
+          chmod +x "$APP/Contents/MacOS/OCQuota"
+          cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>OCQuota</string>
+            <key>CFBundleDisplayName</key>
+            <string>OCQuota</string>
+            <key>CFBundleIdentifier</key>
+            <string>local.dev.OCQuota</string>
+            <key>CFBundleExecutable</key>
+            <string>OCQuota</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleVersion</key>
+            <string>24</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>14.0</string>
+            <key>LSUIElement</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/OCQuota-${TAG}-macos.zip"
+          ls -lh "dist/OCQuota-${TAG}-macos.zip"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/OCQuota-*-macos.zip
+          generate_release_notes: true

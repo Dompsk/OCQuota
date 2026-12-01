@@ -15,6 +15,8 @@ final class UsageStore: ObservableObject {
   ]
 
   static let budgetPresetOptions: [Double] = [0, 10, 20, 50, 100, 200]
+  static let agQuotaReferencePresets: [Int] = [40, 80, 150, 300]
+  static let appVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.1.0"
 
   @Published private(set) var snapshot: UsageSnapshot
   @Published private(set) var isRefreshing: Bool = false
@@ -25,6 +27,7 @@ final class UsageStore: ObservableObject {
   @Published var widgetVisible: Bool
   @Published var widgetAlwaysOnTop: Bool
   @Published var widgetCompact: Bool
+  @Published var widgetAutoHideFullScreen: Bool
   @Published var widgetTheme: WidgetTheme
   @Published var widgetOpacity: Double
   @Published var widgetHovered: Bool = false
@@ -36,7 +39,10 @@ final class UsageStore: ObservableObject {
   @Published var menuAnchorWidth: CGFloat = 124
   @Published var menuDropdownPinned: Bool = false
   @Published var menuDropdownCompact: Bool
+  @Published var compactShowAGDetail: Bool = false
   @Published var menuHoverToOpen: Bool
+  @Published var menuBarShowRing: Bool
+  @Published var globalHotkeyEnabled: Bool
   @Published var popoverTheme: PopoverGlassTheme
   @Published var showSettings: Bool = false
   @Published var refreshIntervalSeconds: Int
@@ -44,21 +50,38 @@ final class UsageStore: ObservableObject {
   @Published var monthlyBudgetUSD: Double
   @Published private(set) var exportStatusMessage: String? = nil
   var onMenuDropdownSizeChanged: (() -> Void)?
+  var onGlobalHotkeyEnabledChanged: ((Bool) -> Void)?
   @Published var menuBarDisplayMode: MenuBarDisplayMode
   @Published var notifyLowContext: Bool
   @Published private(set) var launchAtLogin: Bool
   @Published private(set) var copiedCompact: Bool = false
+
+  // Live Response Timer state
+  @Published private(set) var isAIResponding: Bool = false
+  @Published private(set) var liveResponseElapsed: Double = 0
+  @Published private(set) var lastResponseDuration: Double? = nil
+  @Published private(set) var lastResponseTokensPerSec: Double? = nil
+
+  // Update Checker state
+  @Published private(set) var latestUpdate: ReleaseUpdateInfo? = nil
+  @Published private(set) var isCheckingUpdates: Bool = false
+  @Published private(set) var updateCheckNote: String? = nil
 
   // Antigravity tracker state
   @Published var agSelectedModel: String
   @Published private(set) var agManualResetAt: Date?
   @Published var agPickerDate: Date
   @Published var agManualRemainingPercent: Int?
+  @Published private(set) var agCalibratedTurnsAtSet: Int?
+  @Published var agQuotaReferenceTurns: Int
   @Published var agNotifyOnReset: Bool
   @Published private(set) var agStatus: AntigravityStatusSummary
+  @Published private(set) var agQuotaEstimate: AntigravityQuotaEstimate
 
   private let loader = UsageLoader()
   private var eventWatcher: OpenCodeEventWatcher?
+  private var responseStartedAt: Date?
+  private var responseTickTask: Task<Void, Never>?
   private var refreshGeneration = 0
   private var lastStateFingerprint = LocalOpenCodeStateReader.stateFingerprint()
   private var lastLowContextNotifiedSessionID: String?
@@ -69,11 +92,14 @@ final class UsageStore: ObservableObject {
   private let visibleKey = "OCQuota.widgetVisible"
   private let onTopKey = "OCQuota.widgetAlwaysOnTop"
   private let compactKey = "OCQuota.widgetCompact"
+  private let autoHideFullScreenKey = "OCQuota.widgetAutoHideFullScreen"
   private let themeKey = "OCQuota.widgetTheme"
   private let notchPromoAppliedKey = "OCQuota.v21NotchActivated"
   private let opacityKey = "OCQuota.widgetOpacity"
   private let menuDropdownCompactKey = "OCQuota.menuDropdownCompact"
   private let menuHoverKey = "OCQuota.menuHoverToOpen"
+  private let menuRingKey = "OCQuota.menuBarShowRing"
+  private let globalHotkeyKey = "OCQuota.globalHotkeyEnabled"
   private let popoverThemeKey = "OCQuota.popoverTheme"
   private let refreshIntervalKey = "OCQuota.refreshIntervalSeconds"
   private let lowCtxThresholdKey = "OCQuota.lowContextThresholdPercent"
@@ -85,8 +111,16 @@ final class UsageStore: ObservableObject {
   private let agModelKey = "OCQuota.agSelectedModel"
   private let agResetKey = "OCQuota.agManualResetAt"
   private let agPercentKey = "OCQuota.agManualRemainingPercent"
+  private let agCalTurnsKey = "OCQuota.agCalibratedTurnsAtSet"
+  private let agRefTurnsKey = "OCQuota.agQuotaReferenceTurns"
   private let agNotifyKey = "OCQuota.agNotifyOnReset"
   private let agNotifiedResetKey = "OCQuota.agLastNotifiedResetAt"
+  private let lastUpdateCheckKey = "OCQuota.lastUpdateCheckTimestamp"
+
+  var agPercentDisplayShort: String {
+    if agStatus.isResetDue { return "100%" }
+    return agQuotaEstimate.isEstimated ? "~\(agQuotaEstimate.percent)%" : "\(agQuotaEstimate.percent)%"
+  }
 
   /// Convenience localization helper for Thai / English UI strings.
   func t(_ th: String, _ en: String) -> String {
@@ -132,6 +166,7 @@ final class UsageStore: ObservableObject {
     let savedVisible = defaults.object(forKey: visibleKey) != nil ? defaults.bool(forKey: visibleKey) : true
     let savedOnTop = defaults.bool(forKey: onTopKey)
     let savedCompact = defaults.bool(forKey: compactKey)
+    let savedAutoHideFullScreen = defaults.object(forKey: autoHideFullScreenKey) != nil ? defaults.bool(forKey: autoHideFullScreenKey) : true
     let savedTheme: WidgetTheme
     if !defaults.bool(forKey: notchPromoAppliedKey) {
       defaults.set(true, forKey: notchPromoAppliedKey)
@@ -144,6 +179,8 @@ final class UsageStore: ObservableObject {
     let savedMenuMode = defaults.string(forKey: menuModeKey).flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .full
     let savedLowCtxNotify = defaults.object(forKey: lowCtxNotifyKey) != nil ? defaults.bool(forKey: lowCtxNotifyKey) : true
     let savedMenuHover = defaults.object(forKey: menuHoverKey) != nil ? defaults.bool(forKey: menuHoverKey) : true
+    let savedMenuRing = defaults.object(forKey: menuRingKey) != nil ? defaults.bool(forKey: menuRingKey) : true
+    let savedGlobalHotkey = defaults.object(forKey: globalHotkeyKey) != nil ? defaults.bool(forKey: globalHotkeyKey) : true
     let savedRefreshInterval = defaults.object(forKey: refreshIntervalKey) != nil ? defaults.integer(forKey: refreshIntervalKey) : 20
     let savedLowCtxThreshold = defaults.object(forKey: lowCtxThresholdKey) != nil ? defaults.integer(forKey: lowCtxThresholdKey) : 15
     let savedBudget = defaults.double(forKey: monthlyBudgetKey)
@@ -152,16 +189,21 @@ final class UsageStore: ObservableObject {
     let savedAGResetTs = defaults.double(forKey: agResetKey)
     let savedAGReset: Date? = savedAGResetTs > 0 ? Date(timeIntervalSince1970: savedAGResetTs) : nil
     let savedAGPct: Int? = defaults.object(forKey: agPercentKey) != nil ? defaults.integer(forKey: agPercentKey) : nil
+    let savedAGCalTurns: Int? = defaults.object(forKey: agCalTurnsKey) != nil ? defaults.integer(forKey: agCalTurnsKey) : nil
+    let savedAGRefTurns = defaults.object(forKey: agRefTurnsKey) != nil ? defaults.integer(forKey: agRefTurnsKey) : 80
     let savedAGNotify = defaults.object(forKey: agNotifyKey) != nil ? defaults.bool(forKey: agNotifyKey) : true
 
     self.language = savedLang
     self.widgetVisible = savedVisible
     self.widgetAlwaysOnTop = savedOnTop
     self.widgetCompact = savedCompact
+    self.widgetAutoHideFullScreen = savedAutoHideFullScreen
     self.widgetTheme = savedTheme
     self.widgetOpacity = max(0.5, min(1.0, savedOpacity))
     self.menuDropdownCompact = defaults.bool(forKey: menuDropdownCompactKey)
     self.menuHoverToOpen = savedMenuHover
+    self.menuBarShowRing = savedMenuRing
+    self.globalHotkeyEnabled = savedGlobalHotkey
     self.popoverTheme = defaults.string(forKey: popoverThemeKey).flatMap(PopoverGlassTheme.init(rawValue:)) ?? .blackGlass
     self.refreshIntervalSeconds = [10, 20, 60].contains(savedRefreshInterval) ? savedRefreshInterval : 20
     self.lowContextThresholdPercent = [10, 15, 20, 30].contains(savedLowCtxThreshold) ? savedLowCtxThreshold : 15
@@ -170,10 +212,13 @@ final class UsageStore: ObservableObject {
     self.notifyLowContext = savedLowCtxNotify
     self.launchAtLogin = SMAppService.mainApp.status == .enabled
 
+    let resolvedAGRefTurns = Self.agQuotaReferencePresets.contains(savedAGRefTurns) ? savedAGRefTurns : 80
     self.agSelectedModel = savedAGModel
     self.agManualResetAt = savedAGReset
     self.agPickerDate = savedAGReset ?? Date().addingTimeInterval(AntigravityTracker.rollingWindowSeconds)
     self.agManualRemainingPercent = savedAGPct
+    self.agCalibratedTurnsAtSet = savedAGCalTurns
+    self.agQuotaReferenceTurns = resolvedAGRefTurns
     self.agNotifyOnReset = savedAGNotify
 
     let initialSnap = UsageSnapshot(
@@ -188,9 +233,17 @@ final class UsageStore: ObservableObject {
       quotaSummary: nil
     )
     self.snapshot = initialSnap
-    self.agStatus = AntigravityTracker.evaluate(
+    let initialAGStatus = AntigravityTracker.evaluate(
       activity: initialSnap.antigravityActivity,
       manualResetAt: savedAGReset
+    )
+    self.agStatus = initialAGStatus
+    self.agQuotaEstimate = AntigravityTracker.estimateRemainingPercent(
+      turnsInWindow: initialSnap.antigravityActivity.turnsInWindow,
+      referenceTurns: resolvedAGRefTurns,
+      calibratedPercent: savedAGPct,
+      calibratedTurnsAtSet: savedAGCalTurns,
+      isResetDue: initialAGStatus.isResetDue
     )
 
     let controller = WidgetWindowController(store: self)
@@ -202,15 +255,17 @@ final class UsageStore: ObservableObject {
 
     startEventStream()
     refresh(force: true)
+    checkForUpdatesIfNeeded()
 
     // Poll local OpenCode Desktop/CLI model files every 2 seconds for instant model-switch updates,
-    // tick the Antigravity reset countdown, and perform periodic fallback refresh.
+    // tick the Antigravity reset countdown, check full-screen auto-hide, and perform periodic fallback refresh.
     Task { [weak self] in
       var tick = 0
       while let self {
         try? await Task.sleep(for: .seconds(2))
         tick += 1
         self.evaluateAntigravityStatus()
+        self.widgetController?.refreshFullScreenVisibility()
         let fp = LocalOpenCodeStateReader.stateFingerprint()
         let maxTicks = max(5, self.refreshIntervalSeconds / 2)
         if fp != self.lastStateFingerprint {
@@ -233,6 +288,11 @@ final class UsageStore: ObservableObject {
           self?.refresh()
         }
       },
+      onActivityStateChanged: { [weak self] busy in
+        Task { @MainActor [weak self] in
+          self?.handleAIActivityTransition(isBusy: busy)
+        }
+      },
       onConnectionChanged: { [weak self] connected in
         Task { @MainActor [weak self] in
           self?.sseConnected = connected
@@ -241,6 +301,75 @@ final class UsageStore: ObservableObject {
     )
     self.eventWatcher = watcher
     watcher.start()
+  }
+
+  // MARK: - Live Response Timer
+
+  private func handleAIActivityTransition(isBusy: Bool) {
+    if isBusy {
+      if !isAIResponding {
+        isAIResponding = true
+        responseStartedAt = Date()
+        liveResponseElapsed = 0
+        responseTickTask?.cancel()
+        responseTickTask = Task { [weak self] in
+          while let self, !Task.isCancelled, self.isAIResponding {
+            try? await Task.sleep(for: .milliseconds(200))
+            if let started = self.responseStartedAt {
+              self.liveResponseElapsed = max(0, Date().timeIntervalSince(started))
+            }
+          }
+        }
+      }
+    } else if isAIResponding {
+      isAIResponding = false
+      responseTickTask?.cancel()
+      responseTickTask = nil
+      if let started = responseStartedAt {
+        let elapsed = max(0.1, Date().timeIntervalSince(started))
+        lastResponseDuration = elapsed
+        liveResponseElapsed = elapsed
+        responseStartedAt = nil
+        // Refresh immediately to capture output tokens for tok/s calculation
+        refresh(force: true)
+      }
+    }
+  }
+
+  // MARK: - GitHub Update Checker
+
+  private func checkForUpdatesIfNeeded() {
+    let lastCheck = UserDefaults.standard.double(forKey: lastUpdateCheckKey)
+    let twelveHours: TimeInterval = 12 * 3600
+    if Date().timeIntervalSince1970 - lastCheck < twelveHours {
+      return
+    }
+    checkForUpdates(manual: false)
+  }
+
+  func checkForUpdates(manual: Bool) {
+    guard !isCheckingUpdates else { return }
+    isCheckingUpdates = true
+    if manual { updateCheckNote = nil }
+    let current = Self.appVersion
+    Task { [weak self] in
+      let result = await Task.detached(priority: .utility) {
+        UpdateChecker.checkLatest(currentVersion: current)
+      }.value
+      guard let self else { return }
+      self.isCheckingUpdates = false
+      UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: self.lastUpdateCheckKey)
+      if let result {
+        self.latestUpdate = result
+        if manual {
+          self.updateCheckNote = result.isUpdateAvailable
+            ? self.t("พบเวอร์ชันใหม่ v\(result.latestVersion)!", "New version v\(result.latestVersion) available!")
+            : self.t("ใช้งานเวอร์ชันล่าสุดแล้ว (v\(result.currentVersion)) ✓", "You're up to date (v\(result.currentVersion)) ✓")
+        }
+      } else if manual {
+        self.updateCheckNote = self.t("ไม่สามารถเชื่อมต่อ GitHub ได้", "Could not reach GitHub")
+      }
+    }
   }
 
   // MARK: - Language & Budget & Export
@@ -337,11 +466,38 @@ final class UsageStore: ObservableObject {
   func setAntigravityManualPercent(_ pct: Int?) {
     agManualRemainingPercent = pct
     if let pct {
+      let currentTurns = snapshot.antigravityActivity.turnsInWindow
+      agCalibratedTurnsAtSet = currentTurns
       UserDefaults.standard.set(pct, forKey: agPercentKey)
+      UserDefaults.standard.set(currentTurns, forKey: agCalTurnsKey)
     } else {
+      agCalibratedTurnsAtSet = nil
       UserDefaults.standard.removeObject(forKey: agPercentKey)
+      UserDefaults.standard.removeObject(forKey: agCalTurnsKey)
     }
+    evaluateAntigravityStatus()
     widgetController?.applySettings()
+  }
+
+  func setAntigravityQuotaReferenceTurns(_ turns: Int) {
+    agQuotaReferenceTurns = max(10, turns)
+    UserDefaults.standard.set(agQuotaReferenceTurns, forKey: agRefTurnsKey)
+    evaluateAntigravityStatus()
+    widgetController?.applySettings()
+  }
+
+  func toggleCompactAGDetail() {
+    compactShowAGDetail.toggle()
+    DispatchQueue.main.async { [weak self] in
+      self?.onMenuDropdownSizeChanged?()
+    }
+  }
+
+  func openAntigravityTabInFullView() {
+    compactShowAGDetail = false
+    selectedTab = .otherTools
+    showSettings = false
+    setMenuDropdownCompact(false)
   }
 
   func persistAntigravityNotify(_ enabled: Bool) {
@@ -379,6 +535,13 @@ final class UsageStore: ObservableObject {
       now: Date()
     )
     agStatus = evaluated
+    agQuotaEstimate = AntigravityTracker.estimateRemainingPercent(
+      turnsInWindow: snapshot.antigravityActivity.turnsInWindow,
+      referenceTurns: agQuotaReferenceTurns,
+      calibratedPercent: agManualRemainingPercent,
+      calibratedTurnsAtSet: agCalibratedTurnsAtSet,
+      isResetDue: evaluated.isResetDue
+    )
 
     if agNotifyOnReset, evaluated.isResetDue, let resetAt = evaluated.resetAt {
       let ts = Int64(resetAt.timeIntervalSince1970)
@@ -386,7 +549,7 @@ final class UsageStore: ObservableObject {
       if ts != lastNotified {
         UserDefaults.standard.set(Double(ts), forKey: agNotifiedResetKey)
         if agManualRemainingPercent != nil {
-          setAntigravityManualPercent(100)
+          setAntigravityManualPercent(nil)
         }
         sendMacNotification(
           title: "OCQuota · Antigravity",
@@ -557,6 +720,23 @@ final class UsageStore: ObservableObject {
     UserDefaults.standard.set(enabled, forKey: menuHoverKey)
   }
 
+  func setMenuBarShowRing(_ enabled: Bool) {
+    menuBarShowRing = enabled
+    UserDefaults.standard.set(enabled, forKey: menuRingKey)
+  }
+
+  func setGlobalHotkeyEnabled(_ enabled: Bool) {
+    globalHotkeyEnabled = enabled
+    UserDefaults.standard.set(enabled, forKey: globalHotkeyKey)
+    onGlobalHotkeyEnabledChanged?(enabled)
+  }
+
+  func setWidgetAutoHideFullScreen(_ enabled: Bool) {
+    widgetAutoHideFullScreen = enabled
+    UserDefaults.standard.set(enabled, forKey: autoHideFullScreenKey)
+    widgetController?.refreshFullScreenVisibility()
+  }
+
   func setPopoverTheme(_ theme: PopoverGlassTheme) {
     popoverTheme = theme
     UserDefaults.standard.set(theme.rawValue, forKey: popoverThemeKey)
@@ -582,15 +762,20 @@ final class UsageStore: ObservableObject {
     setPopoverTheme(.blackGlass)
     setMenuBarDisplayMode(.full)
     setMenuHoverToOpen(true)
+    setMenuBarShowRing(true)
+    setGlobalHotkeyEnabled(true)
     setMenuDropdownCompact(false)
     setRefreshInterval(20)
     setWidgetTheme(.notchIsland)
     setWidgetOpacity(1.0)
     setWidgetAlwaysOnTop(false)
     setWidgetCompact(false)
+    setWidgetAutoHideFullScreen(true)
     setNotifyLowContext(true)
     setLowContextThreshold(15)
     setMonthlyBudgetUSD(0)
+    setAntigravityQuotaReferenceTurns(80)
+    setAntigravityManualPercent(nil)
     persistAntigravityNotify(true)
     agNotifyOnReset = true
     resetWidgetPosition()
@@ -697,7 +882,20 @@ final class UsageStore: ObservableObject {
         currentLoader.load(selectedSessionID: targetSession, forceRefreshModels: forceModels)
       }.value
       guard let self, self.refreshGeneration == gen else { return }
+      let prevOutput = (self.snapshot.lastTokens?.output ?? 0) + (self.snapshot.lastTokens?.reasoning ?? 0)
       self.snapshot = loaded
+      // Sync live response timer fallback from session status & compute tok/s
+      if loaded.sessionStatus == .active && !self.isAIResponding {
+        self.handleAIActivityTransition(isBusy: true)
+      } else if loaded.sessionStatus != .active && self.isAIResponding {
+        self.handleAIActivityTransition(isBusy: false)
+      }
+      if let dur = self.lastResponseDuration, dur >= 0.2, let tok = loaded.lastTokens {
+        let genTok = tok.output + tok.reasoning
+        if genTok > 0 && genTok != prevOutput {
+          self.lastResponseTokensPerSec = Double(genTok) / dur
+        }
+      }
       self.evaluateAntigravityStatus()
       self.checkLowContextAlert(loaded)
       self.checkMonthlyBudgetAlert(loaded)

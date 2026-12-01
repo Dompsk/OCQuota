@@ -10,7 +10,14 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
   }
 
   private struct SSEEnvelope: Decodable {
+    struct PayloadData: Decodable {
+      struct StatusObj: Decodable {
+        let type: String?
+      }
+      let status: StatusObj?
+    }
     let type: String?
+    let data: PayloadData?
   }
 
   private let lock = NSLock()
@@ -20,6 +27,7 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
 
   private let debounceMilliseconds: UInt64
   private let onRelevantEvent: @Sendable (String) -> Void
+  private let onActivityStateChanged: @Sendable (Bool) -> Void
   private let onConnectionChanged: @Sendable (Bool) -> Void
 
   /// Event types emitted by OpenCode that imply token/session/model state may have changed.
@@ -34,10 +42,12 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
   public init(
     debounceMilliseconds: UInt64 = 650,
     onRelevantEvent: @escaping @Sendable (String) -> Void,
+    onActivityStateChanged: @escaping @Sendable (Bool) -> Void = { _ in },
     onConnectionChanged: @escaping @Sendable (Bool) -> Void = { _ in }
   ) {
     self.debounceMilliseconds = debounceMilliseconds
     self.onRelevantEvent = onRelevantEvent
+    self.onActivityStateChanged = onActivityStateChanged
     self.onConnectionChanged = onConnectionChanged
   }
 
@@ -95,6 +105,27 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
     return nil
   }
 
+  /// Pure helper that detects busy/idle transitions from SSE lines for the Live Response Timer.
+  /// Returns `true` when AI starts working, `false` when AI goes idle, or `nil` if unrelated.
+  public static func parseActivityBusyState(fromLine line: String) -> Bool? {
+    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("data:") else { return nil }
+    let payload = trimmed.dropFirst("data:".count).trimmingCharacters(in: .whitespaces)
+    guard !payload.isEmpty,
+          let data = payload.data(using: .utf8),
+          let envelope = try? JSONDecoder().decode(SSEEnvelope.self, from: data),
+          let eventType = envelope.type
+    else { return nil }
+
+    if eventType == "session.idle" { return false }
+    if eventType == "session.busy" { return true }
+    if eventType == "session.status", let st = envelope.data?.status?.type?.lowercased() {
+      if st == "busy" || st == "running" { return true }
+      if st == "idle" { return false }
+    }
+    return nil
+  }
+
   private func checkStopped() -> Bool {
     lock.lock()
     defer { lock.unlock() }
@@ -146,6 +177,9 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
 
         for try await line in bytes.lines {
           if Task.isCancelled || checkStopped() { break }
+          if let busy = Self.parseActivityBusyState(fromLine: line) {
+            onActivityStateChanged(busy)
+          }
           if let eventType = Self.parseRelevantEventType(fromLine: line) {
             scheduleDebouncedTrigger(eventType: eventType)
           }

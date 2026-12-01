@@ -4,6 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
   let store = UsageStore()
   private var menuBarController: MenuBarController?
+  private var hotkeyManager: GlobalHotkeyManager?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
@@ -11,6 +12,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menuBarController = controller
     store.onMenuDropdownSizeChanged = { [weak controller] in
       controller?.resizeDropdownForCurrentMode()
+    }
+
+    let hk = GlobalHotkeyManager { [weak controller] in
+      controller?.toggleDropdownFromHotkey()
+    }
+    hk.setEnabled(store.globalHotkeyEnabled)
+    hotkeyManager = hk
+    store.onGlobalHotkeyEnabledChanged = { [weak hk] enabled in
+      hk?.setEnabled(enabled)
     }
   }
 

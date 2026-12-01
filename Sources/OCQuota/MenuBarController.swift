@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import OCQuotaCore
 import SwiftUI
 
 final class KeyablePanel: NSPanel {
@@ -104,9 +105,13 @@ final class MenuBarController: NSObject {
   private let panelWidth: CGFloat = 446
   private let expandedPanelHeight: CGFloat = 602
   private let compactPanelHeight: CGFloat = 294
+  private let compactWithAGPanelHeight: CGFloat = 418
 
   private var currentPanelHeight: CGFloat {
-    (store.menuDropdownCompact && !store.showSettings) ? compactPanelHeight : expandedPanelHeight
+    if store.menuDropdownCompact && !store.showSettings {
+      return store.compactShowAGDetail ? compactWithAGPanelHeight : compactPanelHeight
+    }
+    return expandedPanelHeight
   }
 
   init(store: UsageStore) {
@@ -119,7 +124,8 @@ final class MenuBarController: NSObject {
 
   private func configureStatusItem() {
     guard let button = statusItem.button else { return }
-    button.title = store.menuBarTitle
+    button.imagePosition = .imageLeading
+    updateStatusButtonDisplay(button)
     button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
     button.target = self
     button.action = #selector(statusButtonClicked)
@@ -136,16 +142,84 @@ final class MenuBarController: NSObject {
   }
 
   private func bindTitleUpdates() {
-    titleCancellable = Publishers.CombineLatest3(
+    titleCancellable = Publishers.CombineLatest4(
       store.$snapshot,
       store.$menuBarDisplayMode,
-      store.$agStatus
+      store.$agStatus,
+      store.$menuBarShowRing
     )
     .receive(on: DispatchQueue.main)
-    .sink { [weak self] _, _, _ in
+    .sink { [weak self] _, _, _, _ in
       guard let self, let button = self.statusItem.button else { return }
-      button.title = self.store.menuBarTitle
+      self.updateStatusButtonDisplay(button)
     }
+  }
+
+  private func updateStatusButtonDisplay(_ button: NSStatusBarButton) {
+    if store.menuBarShowRing {
+      let snap = store.snapshot
+      let pct = snap.limit > 0 ? snap.remainingPercent : 0
+      button.image = Self.makeMenuBarRingImage(
+        remainingPercent: pct,
+        level: snap.errorMessage != nil ? .critical : snap.level,
+        hasLimit: snap.limit > 0
+      )
+      button.title = " \(store.menuBarTitle)"
+    } else {
+      button.image = nil
+      button.title = store.menuBarTitle
+    }
+  }
+
+  private static func makeMenuBarRingImage(
+    remainingPercent: Int,
+    level: UsageLevel,
+    hasLimit: Bool
+  ) -> NSImage {
+    let size = NSSize(width: 15, height: 15)
+    let isColoredWarning = level == .warning || level == .critical
+    let image = NSImage(size: size, flipped: false) { rect in
+      let center = NSPoint(x: rect.midX, y: rect.midY)
+      let radius: CGFloat = 5.4
+      let lineWidth: CGFloat = 2.0
+
+      // Background track
+      let track = NSBezierPath()
+      track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+      track.lineWidth = lineWidth
+      let trackColor: NSColor = isColoredWarning
+        ? NSColor.labelColor.withAlphaComponent(0.24)
+        : NSColor.black.withAlphaComponent(0.26)
+      trackColor.setStroke()
+      track.stroke()
+
+      // Foreground progress arc (clockwise from 12 o'clock)
+      let clamped = hasLimit ? max(0, min(100, remainingPercent)) : 0
+      if clamped > 0 {
+        let startAngle: CGFloat = 90
+        let sweep = CGFloat(clamped) / 100.0 * 360.0
+        let endAngle = startAngle - sweep
+        let arc = NSBezierPath()
+        arc.appendArc(withCenter: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: true)
+        arc.lineWidth = lineWidth
+        arc.lineCapStyle = .round
+        let fgColor: NSColor
+        switch level {
+        case .normal: fgColor = .black
+        case .warning: fgColor = NSColor.systemOrange
+        case .critical: fgColor = NSColor.systemRed
+        }
+        fgColor.setStroke()
+        arc.stroke()
+      }
+      return true
+    }
+    image.isTemplate = !isColoredWarning
+    return image
+  }
+
+  func toggleDropdownFromHotkey() {
+    statusButtonClicked()
   }
 
   @objc private func statusButtonClicked() {
@@ -409,7 +483,7 @@ struct MenuBarDropdownWrapperView: View {
 
     let targetContentHeight: CGFloat = {
       if store.showSettings { return 538 }
-      if isCompactNow { return 244 }
+      if isCompactNow { return store.compactShowAGDetail ? 366 : 244 }
       return 552
     }()
 
@@ -511,6 +585,7 @@ struct MenuBarDropdownWrapperView: View {
       .animation(.spring(response: 0.44, dampingFraction: 0.74), value: shown)
       .animation(.spring(response: 0.36, dampingFraction: 0.78), value: revealed)
       .animation(.spring(response: 0.34, dampingFraction: 0.76), value: store.menuDropdownCompact)
+      .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.compactShowAGDetail)
       .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.showSettings)
       .preferredColorScheme(.dark)
 

@@ -144,10 +144,21 @@ struct QuotaPopoverView: View {
               .font(.caption2)
               .foregroundStyle(.secondary)
               .monospacedDigit()
-            if let tok = snap.lastTokens, let hit = ContextMath.cacheHitPercent(tokens: tok), hit > 0 {
+            if let burn = snap.burnRate {
+              Text("~\(burn.estimatedTurnsRemaining) \(store.t("รอบ", "turns"))")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(store.popoverTheme == .blackGlass ? Color.white.opacity(0.78) : .cyan)
+                .monospacedDigit()
+            } else if let tok = snap.lastTokens, let hit = ContextMath.cacheHitPercent(tokens: tok), hit > 0 {
               Text("Cache \(hit)%")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(store.popoverTheme == .blackGlass ? Color.white.opacity(0.75) : .mint)
+                .monospacedDigit()
+            }
+            if store.isAIResponding {
+              Text(String(format: "⚡ %.1fs", store.liveResponseElapsed))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(store.popoverTheme == .blackGlass ? .white : .yellow)
                 .monospacedDigit()
             }
             Spacer()
@@ -181,15 +192,123 @@ struct QuotaPopoverView: View {
             .foregroundStyle(.secondary)
             .monospacedDigit()
         }
-        if store.agStatus.resetAt != nil {
-          Label("AG \(store.agStatus.isResetDue ? "✓" : "5h")", systemImage: "sparkles")
-            .font(.caption2)
-            .foregroundStyle(store.popoverTheme == .blackGlass ? Color.white.opacity(0.72) : .indigo)
+        Spacer(minLength: 4)
+        Button {
+          withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+            store.toggleCompactAGDetail()
+          }
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "sparkles")
+              .font(.system(size: 9.5, weight: .semibold))
+            Text("AG \(store.agPercentDisplayShort)")
+              .font(.caption2.weight(.semibold))
+              .monospacedDigit()
+            Image(systemName: store.compactShowAGDetail ? "chevron.up" : "chevron.down")
+              .font(.system(size: 8, weight: .semibold))
+          }
+          .foregroundStyle(
+            store.compactShowAGDetail
+              ? .white
+              : (store.popoverTheme == .blackGlass ? Color.white.opacity(0.84) : .indigo)
+          )
+          .padding(.horizontal, 8)
+          .padding(.vertical, 3)
+          .background(
+            store.compactShowAGDetail
+              ? Color.white.opacity(0.18)
+              : Color.white.opacity(0.08),
+            in: Capsule()
+          )
+          .overlay(
+            Capsule().strokeBorder(Color.white.opacity(store.compactShowAGDetail ? 0.28 : 0.14), lineWidth: 0.7)
+          )
         }
-        Spacer()
+        .buttonStyle(BouncyButtonStyle())
+        .focusEffectDisabled()
+        .help(store.t("กดเพื่อดู/ตั้งค่าโควต้า Antigravity แบบย่อ", "Toggle Antigravity quick quota drawer"))
       }
       .padding(.horizontal, 2)
+
+      if store.compactShowAGDetail {
+        compactAntigravityDrawer
+          .transition(.opacity.combined(with: .move(edge: .top)))
+      }
     }
+  }
+
+  private var compactAntigravityDrawer: some View {
+    let ag = snap.antigravityActivity
+    let status = store.agStatus
+    let est = store.agQuotaEstimate
+    let isBlack = store.popoverTheme == .blackGlass
+    let accent: Color = status.isResetDue
+      ? (isBlack ? .white : .green)
+      : quotaColor(remainingPercent: est.percent, limited: est.percent == 0)
+
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 6) {
+        Label("Antigravity · \(store.agSelectedModel)", systemImage: "sparkles")
+          .font(.caption2.weight(.semibold))
+          .lineLimit(1)
+        Spacer()
+        Text(store.agPercentDisplayShort)
+          .font(.caption.bold())
+          .foregroundStyle(accent)
+          .monospacedDigit()
+      }
+
+      progressBar(ratio: Double(est.percent) / 100.0, tint: accent)
+
+      HStack(spacing: 6) {
+        Text("↻ \(status.resetText)")
+          .font(.system(size: 10))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .monospacedDigit()
+        Spacer(minLength: 4)
+        Text("\(ag.turnsInWindow)/\(est.referenceTurns) \(store.t("รอบ", "turns"))")
+          .font(.system(size: 9.5))
+          .foregroundStyle(.secondary)
+          .monospacedDigit()
+      }
+
+      HStack(spacing: 6) {
+        Button(store.t("เริ่ม 5 ชม.", "Start 5h")) {
+          store.startAntigravity5hWindow()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+
+        Menu {
+          Button(store.t("อัตโนมัติ (~\(est.percent)%)", "Auto (~\(est.percent)%)")) {
+            store.setAntigravityManualPercent(nil)
+          }
+          Divider()
+          ForEach([100, 75, 50, 25, 10, 0], id: \.self) { pct in
+            Button("Calibrate \(pct)%") { store.setAntigravityManualPercent(pct) }
+          }
+        } label: {
+          Text(store.t("Calibrate %", "Calibrate %"))
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 5))
+        }
+        .menuStyle(.borderlessButton)
+
+        Spacer()
+
+        Button(store.t("เปิดเต็ม ↗", "Full ↗")) {
+          store.openAntigravityTabInFullView()
+        }
+        .buttonStyle(.link)
+        .font(.caption2)
+      }
+    }
+    .padding(10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(glassSurfaceBackground(cornerRadius: 12))
   }
 
   // MARK: - Header
@@ -266,15 +385,24 @@ struct QuotaPopoverView: View {
       Button {
         store.toggleSettings()
       } label: {
-        Image(systemName: "gearshape.fill")
-          .font(.system(size: 10.5, weight: .semibold))
-          .foregroundStyle(store.showSettings ? .white : .primary.opacity(0.82))
-          .frame(width: 24, height: 24)
-          .background(
-            store.showSettings ? Color.accentColor.opacity(0.85) : Color.white.opacity(0.10),
-            in: Circle()
-          )
-          .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
+        ZStack(alignment: .topTrailing) {
+          Image(systemName: "gearshape.fill")
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(store.showSettings ? .white : .primary.opacity(0.82))
+            .frame(width: 24, height: 24)
+            .background(
+              store.showSettings ? Color.accentColor.opacity(0.85) : Color.white.opacity(0.10),
+              in: Circle()
+            )
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
+
+          if store.latestUpdate?.isUpdateAvailable == true && !store.showSettings {
+            Circle()
+              .fill(Color.orange)
+              .frame(width: 6.5, height: 6.5)
+              .offset(x: 1, y: -1)
+          }
+        }
       }
       .buttonStyle(BouncyButtonStyle())
       .focusEffectDisabled()
@@ -437,6 +565,54 @@ struct QuotaPopoverView: View {
               .padding(.vertical, 1)
               .background((isBlack ? Color.white : Color.mint).opacity(0.12), in: Capsule())
               .monospacedDigit()
+          }
+        }
+
+        // Burn Rate & Live Response Timer row
+        if snap.burnRate != nil || store.isAIResponding || store.lastResponseDuration != nil {
+          HStack(spacing: 6) {
+            if let burn = snap.burnRate {
+              let isBlack = store.popoverTheme == .blackGlass
+              HStack(spacing: 3) {
+                Image(systemName: "flame.fill")
+                  .font(.system(size: 8.5))
+                Text(
+                  store.t(
+                    "เหลืออีก ~\(burn.estimatedTurnsRemaining) รอบ (~\(ContextMath.compactCount(burn.avgTokensPerTurn))/รอบ)",
+                    "~\(burn.estimatedTurnsRemaining) turns left (~\(ContextMath.compactCount(burn.avgTokensPerTurn))/turn)"
+                  )
+                )
+              }
+              .font(.caption2.weight(.medium))
+              .foregroundStyle(isBlack ? Color.white.opacity(0.78) : .cyan)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background((isBlack ? Color.white : Color.cyan).opacity(0.10), in: Capsule())
+              .monospacedDigit()
+            }
+
+            Spacer(minLength: 2)
+
+            if store.isAIResponding {
+              Text(String(format: "⚡ %.1fs", store.liveResponseElapsed))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(store.popoverTheme == .blackGlass ? .white : .yellow)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.white.opacity(0.12), in: Capsule())
+                .monospacedDigit()
+            } else if let dur = store.lastResponseDuration {
+              let tpsText: String = {
+                if let tps = store.lastResponseTokensPerSec, tps >= 1 {
+                  return String(format: "⚡ %.1fs · %.0f t/s", dur, tps)
+                }
+                return String(format: "⚡ %.1fs", dur)
+              }()
+              Text(tpsText)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            }
           }
         }
 
@@ -827,6 +1003,7 @@ struct QuotaPopoverView: View {
   private var antigravityTrackerCard: some View {
     let ag = snap.antigravityActivity
     let status = store.agStatus
+    let est = store.agQuotaEstimate
     let isBlack = store.popoverTheme == .blackGlass
     let accent: Color = status.isResetDue
       ? (isBlack ? .white : .green)
@@ -886,19 +1063,38 @@ struct QuotaPopoverView: View {
         Spacer()
 
         Menu {
-          Button(store.t("ยังไม่ระบุ (—)", "Not set (—)")) { store.setAntigravityManualPercent(nil) }
+          Button(store.t("คำนวณอัตโนมัติ (Auto)", "Auto-estimate from logs")) {
+            store.setAntigravityManualPercent(nil)
+          }
           Divider()
           ForEach([100, 75, 50, 25, 10, 0], id: \.self) { pct in
-            Button(store.t("เหลือ \(pct)%", "\(pct)% left")) { store.setAntigravityManualPercent(pct) }
+            Button(store.t("Calibrate เป็น \(pct)%", "Calibrate to \(pct)%")) {
+              store.setAntigravityManualPercent(pct)
+            }
+          }
+          Divider()
+          ForEach(UsageStore.agQuotaReferencePresets, id: \.self) { ref in
+            Button {
+              store.setAntigravityQuotaReferenceTurns(ref)
+            } label: {
+              let txt = store.t("เกณฑ์โควต้า: \(ref) รอบ / 5 ชม.", "Quota ref: \(ref) turns / 5h")
+              if store.agQuotaReferenceTurns == ref {
+                Label(txt, systemImage: "checkmark")
+              } else {
+                Text(txt)
+              }
+            }
           }
         } label: {
           HStack(spacing: 3) {
-            Text(store.agManualRemainingPercent.map { store.t("เหลือ \($0)%", "\($0)% left") } ?? store.t("ระบุ % เหลือ", "Set % left"))
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(
-                store.agManualRemainingPercent.map { quotaColor(remainingPercent: $0, limited: $0 == 0) } ?? .secondary
-              )
-              .monospacedDigit()
+            Text(
+              est.isCalibrated
+                ? store.t("เหลือ \(store.agPercentDisplayShort)", "\(store.agPercentDisplayShort) left")
+                : store.t("อัตโนมัติ \(store.agPercentDisplayShort)", "Auto \(store.agPercentDisplayShort)")
+            )
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(quotaColor(remainingPercent: est.percent, limited: est.percent == 0))
+            .monospacedDigit()
             Image(systemName: "chevron.down")
               .font(.system(size: 8))
               .foregroundStyle(.secondary)
@@ -916,11 +1112,16 @@ struct QuotaPopoverView: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
           Spacer()
-          if ag.sessionsInWindow > 0 {
-            Text(store.t("\(ag.sessionsInWindow) แชทใน 5 ชม.", "\(ag.sessionsInWindow) chats / 5h"))
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-              .monospacedDigit()
+          if ag.turnsInWindow > 0 || ag.sessionsInWindow > 0 {
+            Text(
+              store.t(
+                "\(ag.turnsInWindow)/\(est.referenceTurns) รอบ · \(ag.sessionsInWindow) แชท",
+                "\(ag.turnsInWindow)/\(est.referenceTurns) turns · \(ag.sessionsInWindow) chats"
+              )
+            )
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
           }
         }
 
@@ -935,9 +1136,10 @@ struct QuotaPopoverView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
 
-        if status.resetAt != nil {
-          progressBar(ratio: status.windowProgress, tint: accent)
-        }
+        progressBar(
+          ratio: Double(est.percent) / 100.0,
+          tint: quotaColor(remainingPercent: est.percent, limited: est.percent == 0)
+        )
       }
 
       HStack(spacing: 6) {

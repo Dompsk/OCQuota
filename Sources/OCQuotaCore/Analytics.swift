@@ -340,3 +340,113 @@ public enum UsageReportExporter {
     }.joined(separator: ",")
   }
 }
+
+// MARK: - GitHub Release Update Checker
+
+public struct ReleaseUpdateInfo: Equatable, Sendable {
+  public let currentVersion: String
+  public let latestVersion: String
+  public let isUpdateAvailable: Bool
+  public let releaseURL: String
+  public let releaseNotes: String?
+
+  public init(
+    currentVersion: String,
+    latestVersion: String,
+    isUpdateAvailable: Bool,
+    releaseURL: String,
+    releaseNotes: String? = nil
+  ) {
+    self.currentVersion = currentVersion
+    self.latestVersion = latestVersion
+    self.isUpdateAvailable = isUpdateAvailable
+    self.releaseURL = releaseURL
+    self.releaseNotes = releaseNotes
+  }
+}
+
+public enum UpdateChecker {
+  private struct GitHubRelease: Decodable {
+    let tagName: String
+    let htmlUrl: String?
+    let body: String?
+
+    enum CodingKeys: String, CodingKey {
+      case tagName = "tag_name"
+      case htmlUrl = "html_url"
+      case body
+    }
+  }
+
+  private struct GitHubTag: Decodable {
+    let name: String
+  }
+
+  public static func normalizeVersion(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.hasPrefix("v") || trimmed.hasPrefix("V") ? String(trimmed.dropFirst()) : trimmed
+  }
+
+  /// Returns true if `candidate` is strictly newer than `current` using semantic version components.
+  public static func isNewer(_ candidate: String, than current: String) -> Bool {
+    let a = parseComponents(normalizeVersion(candidate))
+    let b = parseComponents(normalizeVersion(current))
+    let maxLen = max(a.count, b.count)
+    for idx in 0..<maxLen {
+      let av = idx < a.count ? a[idx] : 0
+      let bv = idx < b.count ? b[idx] : 0
+      if av != bv { return av > bv }
+    }
+    return false
+  }
+
+  private static func parseComponents(_ version: String) -> [Int] {
+    let main = version.split(separator: "-", maxSplits: 1).first.map(String.init) ?? version
+    return main.split(separator: ".").map { Int($0) ?? 0 }
+  }
+
+  public static func checkLatest(
+    repo: String = "Dompsk/OCQuota",
+    currentVersion: String,
+    http: HTTPClient = HTTPClient()
+  ) -> ReleaseUpdateInfo? {
+    let headers = [
+      "Accept": "application/vnd.github+json",
+      "User-Agent": "OCQuota/\(currentVersion)",
+    ]
+
+    if let release = try? http.get(
+      "https://api.github.com/repos/\(repo)/releases/latest",
+      headers: headers,
+      timeout: 4.0,
+      as: GitHubRelease.self
+    ) {
+      let latest = normalizeVersion(release.tagName)
+      let url = release.htmlUrl ?? "https://github.com/\(repo)/releases/tag/\(release.tagName)"
+      return ReleaseUpdateInfo(
+        currentVersion: normalizeVersion(currentVersion),
+        latestVersion: latest,
+        isUpdateAvailable: isNewer(latest, than: currentVersion),
+        releaseURL: url,
+        releaseNotes: release.body
+      )
+    }
+
+    if let tags = try? http.get(
+      "https://api.github.com/repos/\(repo)/tags?per_page=5",
+      headers: headers,
+      timeout: 4.0,
+      as: [GitHubTag].self
+    ), let newest = tags.first {
+      let latest = normalizeVersion(newest.name)
+      return ReleaseUpdateInfo(
+        currentVersion: normalizeVersion(currentVersion),
+        latestVersion: latest,
+        isUpdateAvailable: isNewer(latest, than: currentVersion),
+        releaseURL: "https://github.com/\(repo)/releases/tag/\(newest.name)"
+      )
+    }
+
+    return nil
+  }
+}

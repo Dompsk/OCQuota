@@ -536,6 +536,130 @@ let jsonValid = (try? JSONSerialization.jsonObject(with: Data(jsonReport.utf8)))
 expect("JSON export produces valid JSON", jsonValid, true)
 expect("JSON export includes version 3.0.0", jsonReport.contains("\"3.0.0\""), true)
 
+// MARK: - v3.1 Tests: Context Burn Rate, AG Auto-Estimate & Transcript Scan, SSE Busy/Idle, Update Checker
+
+// 1. Context Burn Rate (normal multi-turn & post-compaction segment)
+do {
+  let multiTurnJSON = """
+  {
+    "data": [
+      { "type": "assistant", "tokens": { "input": 10000, "output": 500, "reasoning": 0, "cache": { "read": 0, "write": 0 } } },
+      { "type": "assistant", "tokens": { "input": 10000, "output": 500, "reasoning": 0, "cache": { "read": 10000, "write": 0 } } },
+      { "type": "assistant", "tokens": { "input": 10000, "output": 500, "reasoning": 0, "cache": { "read": 20000, "write": 0 } } }
+    ]
+  }
+  """
+  let ctxResp = try decode(ContextResponse.self, multiTurnJSON)
+  let burn = ContextMath.burnRate(in: ctxResp, remaining: 100_000)
+  expect("burnRate avg tokens per turn", burn?.avgTokensPerTurn, 10_000)
+  expect("burnRate estimates 10 turns remaining", burn?.estimatedTurnsRemaining, 10)
+
+  let compactedJSON = """
+  {
+    "data": [
+      { "type": "assistant", "tokens": { "input": 180000, "output": 500, "reasoning": 0, "cache": { "read": 0, "write": 0 } } },
+      { "type": "assistant", "tokens": { "input": 20000, "output": 500, "reasoning": 0, "cache": { "read": 0, "write": 0 } } },
+      { "type": "assistant", "tokens": { "input": 25000, "output": 500, "reasoning": 0, "cache": { "read": 0, "write": 0 } } }
+    ]
+  }
+  """
+  let compactResp = try decode(ContextResponse.self, compactedJSON)
+  let compactBurn = ContextMath.burnRate(in: compactResp, remaining: 50_000)
+  expect("burnRate resets baseline after compaction drop", compactBurn?.avgTokensPerTurn, 5_000)
+  expect("burnRate after compaction estimates 10 turns", compactBurn?.estimatedTurnsRemaining, 10)
+} catch {
+  failures.append("burnRate test threw: \(error)")
+}
+
+// 2. Antigravity Auto-Estimate % & Calibration
+let agEstAuto = AntigravityTracker.estimateRemainingPercent(
+  turnsInWindow: 20,
+  referenceTurns: 80,
+  calibratedPercent: nil,
+  calibratedTurnsAtSet: nil,
+  isResetDue: false
+)
+expect("AG auto estimate 20/80 turns -> 75%", agEstAuto.percent, 75)
+expect("AG auto estimate flags isEstimated", agEstAuto.isEstimated, true)
+
+let agEstCalibrated = AntigravityTracker.estimateRemainingPercent(
+  turnsInWindow: 28,
+  referenceTurns: 80,
+  calibratedPercent: 60,
+  calibratedTurnsAtSet: 20,
+  isResetDue: false
+)
+expect("AG calibrated estimate drops 10% after +8/80 turns", agEstCalibrated.percent, 50)
+expect("AG calibrated estimate flags isCalibrated", agEstCalibrated.isCalibrated, true)
+
+let agEstResetDue = AntigravityTracker.estimateRemainingPercent(
+  turnsInWindow: 80,
+  referenceTurns: 80,
+  calibratedPercent: 10,
+  calibratedTurnsAtSet: 70,
+  isResetDue: true
+)
+expect("AG estimate resets to 100% when reset due", agEstResetDue.percent, 100)
+
+// 3. Antigravity transcript.jsonl scanner fixture
+do {
+  let fm = FileManager.default
+  let tmpBrain = fm.temporaryDirectory.appendingPathComponent("ocquota-ag-test-\(UUID().uuidString)")
+  let logsDir = tmpBrain.appendingPathComponent("conv-1/.system_generated/logs")
+  try fm.createDirectory(at: logsDir, withIntermediateDirectories: true)
+  defer { try? fm.removeItem(at: tmpBrain) }
+
+  let iso = ISO8601DateFormatter()
+  let t1 = iso.string(from: fixedNow.addingTimeInterval(-3600))
+  let t2 = iso.string(from: fixedNow.addingTimeInterval(-1800))
+  let tOld = iso.string(from: fixedNow.addingTimeInterval(-7 * 3600))
+  let transcript = """
+  {"type":"PLANNER_RESPONSE","created_at":"\(tOld)","model":"old-model","input_tokens":500,"output_tokens":100}
+  {"type":"USER_INPUT","created_at":"\(t1)"}
+  {"type":"PLANNER_RESPONSE","created_at":"\(t1)","model":"gemini-4-neon","input_tokens":1000,"output_tokens":200,"cache_read_tokens":300}
+  {"type":"PLANNER_RESPONSE","created_at":"\(t2)","model":"gemini-4-neon","input_tokens":2000,"output_tokens":500,"cache_read_tokens":500}
+  """
+  let logFile = logsDir.appendingPathComponent("transcript.jsonl")
+  try transcript.write(to: logFile, atomically: true, encoding: .utf8)
+  try fm.setAttributes([.modificationDate: fixedNow], ofItemAtPath: logFile.path)
+
+  let scannedAG = LocalToolInspector.scanAntigravityActivity(brainDir: tmpBrain.path, now: fixedNow)
+  expect("AG transcript scanner counts 2 turns in 5h window", scannedAG.turnsInWindow, 2)
+  expect("AG transcript scanner sums 4500 tokens in window", scannedAG.tokensInWindow, 4_500)
+  expect("AG transcript scanner extracts model", scannedAG.detectedModel, "gemini-4-neon")
+} catch {
+  failures.append("AG transcript scanner test threw: \(error)")
+}
+
+// 4. SSE Busy / Idle activity state parser
+expect(
+  "SSE parses session.busy as true",
+  OpenCodeEventWatcher.parseActivityBusyState(fromLine: #"data: {"type":"session.busy","data":{}}"#),
+  true
+)
+expect(
+  "SSE parses session.idle as false",
+  OpenCodeEventWatcher.parseActivityBusyState(fromLine: #"data: {"type":"session.idle","data":{}}"#),
+  false
+)
+expect(
+  "SSE parses session.status busy as true",
+  OpenCodeEventWatcher.parseActivityBusyState(fromLine: #"data: {"type":"session.status","data":{"status":{"type":"busy"}}}"#),
+  true
+)
+
+// 5. SemVer UpdateChecker
+expect("UpdateChecker 3.2.0 > 3.1.0", UpdateChecker.isNewer("v3.2.0", than: "3.1.0"), true)
+expect("UpdateChecker 3.1.0 == 3.1.0", UpdateChecker.isNewer("v3.1.0", than: "3.1.0"), false)
+expect("UpdateChecker 3.0.9 < 3.1.0", UpdateChecker.isNewer("v3.0.9", than: "3.1.0"), false)
+
+let mockUpdateHTTP = HTTPClient { _ in
+  Data(#"{"tag_name":"v3.2.0","html_url":"https://github.com/Dompsk/OCQuota/releases/tag/v3.2.0","body":"Notes"}"#.utf8)
+}
+let updateInfo = UpdateChecker.checkLatest(currentVersion: "3.1.0", http: mockUpdateHTTP)
+expect("UpdateChecker detects available update", updateInfo?.isUpdateAvailable, true)
+expect("UpdateChecker normalizes latestVersion", updateInfo?.latestVersion, "3.2.0")
+
 if failures.isEmpty {
   print("ALL TESTS PASSED")
 } else {
