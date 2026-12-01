@@ -631,7 +631,7 @@ struct DynamicIslandPillView: View {
           .frame(width: 60, height: 60)
 
           VStack(alignment: .leading, spacing: 3) {
-            Text("เหลือใช้ได้")
+            Text(store.t("เหลือใช้ได้", "Remaining"))
               .font(.system(size: 9.5, weight: .medium))
               .foregroundStyle(.white.opacity(0.5))
 
@@ -641,7 +641,7 @@ struct DynamicIslandPillView: View {
                 .foregroundStyle(.white)
                 .monospacedDigit()
 
-              Text("ใช้ \(ContextMath.compactCount(snap.used)) / \(ContextMath.compactCount(snap.limit))")
+              Text("\(store.t("ใช้", "Used")) \(ContextMath.compactCount(snap.used)) / \(ContextMath.compactCount(snap.limit))")
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.6))
                 .monospacedDigit()
@@ -698,7 +698,7 @@ struct DynamicIslandPillView: View {
           HStack(spacing: 3) {
             Image(systemName: store.copiedCompact ? "checkmark" : "doc.on.doc")
               .font(.system(size: 9, weight: .semibold))
-            Text(store.copiedCompact ? "คัดลอกแล้ว" : "/compact")
+            Text(store.copiedCompact ? store.t("คัดลอกแล้ว", "Copied") : "/compact")
               .font(.system(size: 10, weight: .semibold))
           }
           .foregroundStyle(store.copiedCompact ? .black : .white.opacity(0.9))

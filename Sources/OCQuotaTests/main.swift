@@ -377,6 +377,165 @@ expect(
   "อีก 3 ชม. (17:30)"
 )
 
+// MARK: - v3.0 Tests: Model Cache, SSE Parser, New Providers, Local Agent Scanners, Budget & Export
+
+// 1. ModelCatalogCache hit, TTL expiry, and forceRefreshModels
+do {
+  final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    var modelFetches = 0
+    func inc() { lock.lock(); modelFetches += 1; lock.unlock() }
+    func get() -> Int { lock.lock(); defer { lock.unlock() }; return modelFetches }
+  }
+  let counter = Counter()
+  let countingCLI = OpenCodeCLI { path in
+    if path == "/api/model" {
+      counter.inc()
+      return Data(modelsJSON.utf8)
+    }
+    if path.hasPrefix("/api/experimental/session/stats") { return Data(dailyStatsJSON.utf8) }
+    switch path {
+    case "/api/session/active": return Data(emptyActiveJSON.utf8)
+    case "/api/session?limit=10": return Data(recentSessionsJSON.utf8)
+    case "/api/session/ses_1/context": return Data(context1JSON.utf8)
+    case "/api/experimental/usage/limits": return Data(#"{"data":null}"#.utf8)
+    case "/api/credential": return Data(credsJSON.utf8)
+    case "/api/info": return Data(#"{"version":"2.4.3"}"#.utf8)
+    default: throw UsageLoaderError.failed("unexpected CLI path \(path)")
+    }
+  }
+  let cachedLoader = UsageLoader(
+    cli: countingCLI,
+    http: mockHTTP,
+    toolScanner: mockTools,
+    localModelReader: { LocalOpenCodeModelState() },
+    modelCacheTTL: 300
+  )
+  _ = cachedLoader.load(now: fixedNow, timeZone: bkk)
+  _ = cachedLoader.load(now: fixedNow.addingTimeInterval(60), timeZone: bkk)
+  expect("model cache serves second load within TTL without refetch", counter.get(), 1)
+  _ = cachedLoader.load(now: fixedNow.addingTimeInterval(350), timeZone: bkk)
+  expect("model cache refetches after TTL expiry", counter.get(), 2)
+  _ = cachedLoader.load(now: fixedNow.addingTimeInterval(360), timeZone: bkk, forceRefreshModels: true)
+  expect("forceRefreshModels bypasses valid cache", counter.get(), 3)
+}
+
+// 2. SSE event parser
+expect(
+  "SSE ignores server.connected",
+  OpenCodeEventWatcher.parseRelevantEventType(fromLine: #"data: {"id":"1","type":"server.connected","data":{}}"#),
+  nil
+)
+expect(
+  "SSE ignores heartbeat comments",
+  OpenCodeEventWatcher.parseRelevantEventType(fromLine: ": heartbeat"),
+  nil
+)
+expect(
+  "SSE captures session.idle event",
+  OpenCodeEventWatcher.parseRelevantEventType(fromLine: #"data: {"id":"2","type":"session.idle","data":{}}"#),
+  "session.idle"
+)
+expect(
+  "SSE captures message.updated event",
+  OpenCodeEventWatcher.parseRelevantEventType(fromLine: #"data: {"id":"3","type":"message.updated","data":{}}"#),
+  "message.updated"
+)
+
+// 3. New providers: LM Studio, DeepSeek, OpenAI/Anthropic/Groq
+do {
+  let lmResp = LMStudioModelsResponse(data: [
+    LMStudioModelItem(id: "qwen2.5-coder-14b"),
+    LMStudioModelItem(id: "llama-3.3-70b"),
+  ])
+  let lmCard = ProviderFormatter.lmStudioCard(models: lmResp)
+  expect("lmstudio card online", lmCard?.isOnline, true)
+  expect("lmstudio card badge shows count", lmCard?.statusBadge, "พร้อมใช้ (2)")
+  expect("lmstudio card nil when offline", ProviderFormatter.lmStudioCard(models: nil), nil)
+
+  let dsJSON = """
+  { "is_available": true, "balance_infos": [ { "currency": "USD", "total_balance": "12.50", "granted_balance": "2.00", "topped_up_balance": "10.50" } ] }
+  """
+  let dsBal = try decode(DeepSeekBalanceResponse.self, dsJSON)
+  let dsCard = ProviderFormatter.deepSeekCard(hasCredential: true, balance: dsBal, dailyStats: nil)
+  expect("deepseek balance formatted", dsCard?.primaryMetric, "ยอดคงเหลือ $12.50")
+
+  let openAICard = ProviderFormatter.apiProviderCard(
+    id: "openai",
+    name: "OpenAI API",
+    providerIDs: ["openai"],
+    dashboardURL: "https://platform.openai.com/usage",
+    hasCredential: true,
+    dailyStats: nil
+  )
+  expect("openai card shown when credential exists", openAICard?.statusBadge, "มี API Key")
+  let hiddenGroq = ProviderFormatter.apiProviderCard(
+    id: "groq",
+    name: "Groq API",
+    providerIDs: ["groq"],
+    dashboardURL: "https://console.groq.com/settings/limits",
+    hasCredential: false,
+    dailyStats: nil
+  )
+  expect("groq card hidden when no credential and no usage", hiddenGroq, nil)
+} catch {
+  failures.append("v3 provider formatter test threw: \(error)")
+}
+
+// 4. LocalAgentScanner (Claude Code & Codex CLI fixture JSONL files)
+do {
+  let fm = FileManager.default
+  let tmpBase = fm.temporaryDirectory.appendingPathComponent("ocquota-test-\(UUID().uuidString)")
+  let claudeDir = tmpBase.appendingPathComponent("claude/projA")
+  let codexDir = tmpBase.appendingPathComponent("codex/2026/11/27")
+  try fm.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+  try fm.createDirectory(at: codexDir, withIntermediateDirectories: true)
+  defer { try? fm.removeItem(at: tmpBase) }
+
+  let isoFmt = ISO8601DateFormatter()
+  let tsRecent = isoFmt.string(from: fixedNow.addingTimeInterval(-3600))
+  let claudeLog = """
+  {"type":"assistant","timestamp":"\(tsRecent)","message":{"model":"claude-sonnet-4-5","usage":{"input_tokens":1200,"output_tokens":300,"cache_read_input_tokens":4500,"cache_creation_input_tokens":0}}}
+  """
+  let claudeFile = claudeDir.appendingPathComponent("sess1.jsonl")
+  try claudeLog.write(to: claudeFile, atomically: true, encoding: .utf8)
+  try fm.setAttributes([.modificationDate: fixedNow], ofItemAtPath: claudeFile.path)
+
+  let claudeScan = LocalAgentScanner.scanClaudeCode(projectsDir: tmpBase.appendingPathComponent("claude").path, now: fixedNow, timeZone: bkk)
+  expect("claude scanner sums tokens today", claudeScan?.tokensToday, 6_000)
+  expect("claude scanner sums tokens in 5h", claudeScan?.tokensIn5hWindow, 6_000)
+  expect("claude scanner extracts model", claudeScan?.modelName, "claude-sonnet-4-5")
+
+  let resetEpoch = Int(fixedNow.addingTimeInterval(7200).timeIntervalSince1970)
+  let codexLog = """
+  {"timestamp":"\(tsRecent)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":25000}},"rate_limits":{"primary":{"used_percent":35.0,"resets_at":\(resetEpoch)}}}}
+  """
+  let codexFile = codexDir.appendingPathComponent("rollout.jsonl")
+  try codexLog.write(to: codexFile, atomically: true, encoding: .utf8)
+  try fm.setAttributes([.modificationDate: fixedNow], ofItemAtPath: codexFile.path)
+
+  let codexScan = LocalAgentScanner.scanCodexCLI(sessionsDir: tmpBase.appendingPathComponent("codex").path, now: fixedNow, timeZone: bkk)
+  expect("codex scanner reads total tokens", codexScan?.tokensToday, 25_000)
+  expect("codex scanner calculates remaining rate limit %", codexScan?.rateLimitRemainingPercent, 65)
+} catch {
+  failures.append("local agent scanner test threw: \(error)")
+}
+
+// 5. BudgetEvaluator & UsageReportExporter (CSV / JSON)
+expect("budget disabled when limit is 0", BudgetEvaluator.evaluate(spentUSD: 12, limitUSD: 0).level, .disabled)
+expect("budget ok below 80%", BudgetEvaluator.evaluate(spentUSD: 15, limitUSD: 50).level, .ok)
+expect("budget warning at 80%", BudgetEvaluator.evaluate(spentUSD: 40, limitUSD: 50).level, .warning80)
+expect("budget exceeded at 100%", BudgetEvaluator.evaluate(spentUSD: 55, limitUSD: 50).level, .exceeded100)
+
+let csvReport = UsageReportExporter.makeCSV(from: defaultSnap, now: fixedNow, timeZone: bkk)
+expect("CSV export starts with header row", csvReport.hasPrefix("section,date_or_id,name,provider,steps,tokens,cost_usd,detail\n"), true)
+expect("CSV export includes daily_model big-pickle", csvReport.contains("daily_model") && csvReport.contains("big-pickle"), true)
+
+let jsonReport = UsageReportExporter.makeJSON(from: defaultSnap, now: fixedNow, timeZone: bkk)
+let jsonValid = (try? JSONSerialization.jsonObject(with: Data(jsonReport.utf8))) != nil
+expect("JSON export produces valid JSON", jsonValid, true)
+expect("JSON export includes version 3.0.0", jsonReport.contains("\"3.0.0\""), true)
+
 if failures.isEmpty {
   print("ALL TESTS PASSED")
 } else {

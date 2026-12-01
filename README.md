@@ -2,40 +2,42 @@
 
 # OCQuota
 
-**Native macOS Menu Bar & Desktop Widget for monitoring OpenCode context tokens, reset timers, multi-provider quotas, and local AI tools.**
+**Native macOS Menu Bar & Desktop Widget for monitoring OpenCode context tokens, reset timers, multi-provider quotas, spend budgets, and local AI coding tools.**
 
+[![CI](https://github.com/Dompsk/OCQuota/actions/workflows/ci.yml/badge.svg)](https://github.com/Dompsk/OCQuota/actions/workflows/ci.yml)
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
 [![Release](https://img.shields.io/github/v/tag/Dompsk/OCQuota?label=version&style=flat-square&color=blue)](https://github.com/Dompsk/OCQuota/tags)
 
-*Hover-to-unfold `boring.notch`-style Obsidian Black Glass UI · Instant Desktop/CLI Model Sync · 4 Widget Styles*
+*Hover-to-unfold `boring.notch`-style Obsidian Black Glass UI · Realtime SSE + Model Cache · TH / EN Support · 4 Widget Styles*
 
 </div>
 
 ---
 
-## ✨ Features
+## ✨ Features (v3.0)
 
 - **Menu Bar Live Counter & Hover Unfurl (`boring.notch` style)**
   - Displays remaining context tokens and percentage right in your menu bar (e.g. `OC 1.0M · 97%`, `OC 97%`, or `OC 97% · AG 3h`).
   - **Hover to open**: Smooth 2-stage liquid spring unfold animation directly from the menu bar item; click to pin open, move away or press `Esc` to retract.
-  - **Compact / Expanded Toggle**: Switch between a minimal 1-card summary and the full 3-tab dashboard anytime.
-- **Fast Direct Local HTTP Client**
-  - Connects directly to your running OpenCode server via `~/.local/state/opencode/service.json` (~1–18ms per endpoint, near-zero CPU/battery overhead), with automatic fallback to `opencode api get`.
-- **Instant Model Sync (Desktop + CLI)**
-  - Watches OpenCode Desktop (`drafts.sqlite`) and OpenCode CLI (`model.json`) every 2 seconds—switching models in the dropdown immediately recalculates context limits and remaining tokens without needing to send a prompt first.
+  - **Obsidian Black Glass** (monochrome default) & **Frosted Glass** themes, plus **Compact / Expanded** toggle.
+- **Realtime SSE Stream + In-Memory Model Catalog Cache**
+  - Subscribes to OpenCode's local SSE stream (`/api/event`) for near-instant updates when responses complete, with automatic reconnect & polling fallback.
+  - Caches `/api/model` (~300KB) in memory for 5 minutes while using direct local HTTP (`~/.local/state/opencode/service.json`, ~1–18ms per call) with `opencode api get` fallback.
+- **Instant Model Sync (Desktop + CLI + New Draft Tabs)**
+  - Watches OpenCode Desktop (`drafts.sqlite` including `draft:` tabs and session drafts) and OpenCode CLI (`model.json`) every 2 seconds—switching models immediately recalculates context limits and remaining tokens without sending a prompt first.
 - **3-Tab Dashboard**
-  - **OpenCode**: Session switcher (Auto / CLI Current / recent sessions), remaining & used context tokens, token breakdown (`In / Cache / Out / Reason`), **Cache Hit %** badge, 1-click **Copy `/compact`**, low-context warning notifications, OpenCode Go & Console quota meters with `resetsAt` countdowns, today's per-model usage, and a **7-day activity bar chart**.
-  - **Providers**: Live **OpenRouter** free daily request quota + UTC reset countdown & credit balance, **Google Gemini API** status & OpenCode daily usage, and **Ollama (Local)** server/model status.
-  - **AI อื่นๆ (Other AI Tools)**: Interactive **Antigravity 5-hour rolling reset tracker** (auto-estimates from local session activity or manual 5h / exact clock time picker + macOS notification on reset), plus status & quick links for **Gemini CLI**, **Claude**, and **OpenCode**.
+  - **OpenCode**: Session switcher (Auto / Draft / CLI / recent sessions), remaining & used context tokens, token breakdown (`In / Cache / Out / Reason`), **Cache Hit %** badge, 1-click **Copy `/compact`**, OpenCode Go & Console quota meters with `resetsAt` countdowns, today's per-model usage, monthly spend tracker, and a **7-day activity bar chart**.
+  - **Providers**: Live **OpenRouter** free daily request quota + UTC reset countdown & credit balance, **Google Gemini API**, **Ollama (Local)**, **LM Studio (Local `localhost:1234`)**, **DeepSeek API** (live `/user/balance` when configured), plus **OpenAI / Anthropic / Groq** cards automatically shown when active in OpenCode.
+  - **AI Tools (`AI อื่นๆ`)**: Interactive **Antigravity 5-hour rolling reset tracker** (auto-estimates from local activity or manual 5h / exact clock time picker + macOS notification on reset), plus read-only local scanners & quick links for **Claude Code** (`~/.claude/projects`), **Codex CLI** (`~/.codex/sessions`), **Gemini CLI**, **Claude.app**, and **OpenCode**.
+- **Monthly Spend Budget Alerts & Export Reports**
+  - Set a monthly USD budget (`$10 – $200`) in `⚙️ Settings` to track monthly OpenCode spend and get macOS notifications at **80%** and **100%**.
+  - **Export Usage Report** to **CSV** or **JSON** anytime from Settings or the `Consoles` menu.
 - **Desktop Widget (4 Selectable Styles)**
-  - **Dynamic Island**: Floating pill (stays clear of `boring.notch`) with hover-to-expand spring animation.
-  - **Classic**: Minimal translucent frosted-glass card with horizontal progress bar.
-  - **Glass Ring**: Apple Glass / visionOS style with glowing circular progress ring and dual metric tiles.
-  - **Neon HUD**: Dark monospaced developer telemetry card with 22-segment LED gauge bar.
-  - Draggable anywhere (position persisted), adjustable opacity (`55%–100%`), **Compact / Expanded** sizing, and **Desktop level** vs **Always on Top (Floating)** pinning.
-- **Built-in Settings (`⚙️`)**
-  - Configure theme (`Black Glass` / `Frosted`), menu bar format, hover-to-open, refresh interval (`10s / 20s / 60s`), widget style & opacity, low-context alert threshold (`10%–30%`), **Launch at Login** (`SMAppService`), and 1-click **Restart** (`⌘⇧R`).
+  - **Dynamic Island**: Draggable floating pill (stays clear of `boring.notch`) with hover-to-expand spring animation.
+  - **Classic**, **Glass Ring**, and **Neon HUD** styles with persisted position, opacity (`55%–100%`), Compact sizing, and Desktop vs Always-on-Top pinning.
+- **Bilingual Settings (`ไทย` / `EN`)**
+  - Switch between Thai and English instantly inside `⚙️ Settings`, configure alerts, Launch at Login (`SMAppService`), and 1-click **Restart** (`⌘⇧R`).
 
 ---
 
@@ -62,7 +64,7 @@ cd OCQuota
 4. Launch `OCQuota` immediately in your menu bar
 
 ### Launch at Login
-Open the OCQuota menu → click **`⚙️` (Settings)** → toggle **`เปิดอัตโนมัติตอนเปิดเครื่อง` (Launch at Login)**, or add `~/Applications/OCQuota.app` in **System Settings → General → Login Items & Extensions**.
+Open the OCQuota menu → click **`⚙️` (Settings)** → toggle **Launch at Login** (`เปิดอัตโนมัติตอนเปิดเครื่อง`), or add `~/Applications/OCQuota.app` in **System Settings → General → Login Items & Extensions**.
 
 ---
 
@@ -73,14 +75,35 @@ Open the OCQuota menu → click **`⚙️` (Settings)** → toggle **`เปิ�
 | **Peek / Open** | Hover over `OC ...` in the menu bar |
 | **Pin Open / Close** | Click `OC ...` in the menu bar (or press `Esc` / click outside) |
 | **Compact / Full View** | Click the `⤡` / `⤢` button in the top-right header |
-| **Settings** | Click the `⚙️` button in the top-right header |
-| **Refresh Now** | `⌘ + R` |
+| **Settings (TH / EN, Budget, Export)** | Click the `⚙️` button in the top-right header |
+| **Refresh Now (bypasses model cache)** | `⌘ + R` |
 | **Restart App** | `⌘ + ⇧ + R` |
 | **Quit** | `⌘ + Q` |
 
 ---
 
-## 🛠️ Development & Testing
+## 🛠️ Architecture & Development
+
+```text
+Sources/
+├── OCQuota/
+│   ├── main.swift               # AppKit @main entry point & AppDelegate
+│   ├── UsageStore.swift         # State, SSE watcher, polling, budget alerts, CSV/JSON export
+│   ├── Localization.swift       # Thai / English language switcher & UI enums
+│   ├── MenuBarController.swift  # Status item hover overlay & boring.notch 2-stage liquid unfurl
+│   ├── PopoverView.swift        # 3-tab glass dashboard & compact view
+│   ├── SettingsView.swift       # Built-in settings (Language, Theme, Widget, Budget, Export)
+│   └── WidgetWindow.swift       # 4 Desktop Widget styles (Dynamic Island, Classic, Glass, Neon)
+├── OCQuotaCore/
+│   ├── Core.swift               # Token/model types & ContextMath
+│   ├── Snapshot.swift           # UsageSnapshot, ProviderFormatter, QuotaFormatter, AntigravityTracker
+│   ├── Loader.swift             # Direct local HTTP, ModelCatalogCache (5m TTL), LocalOpenCodeStateReader
+│   ├── EventStream.swift        # OpenCode SSE (/api/event) real-time subscriber
+│   ├── LocalAgentScanner.swift  # Read-only Claude Code & Codex CLI local JSONL usage scanners
+│   └── Analytics.swift          # Monthly BudgetEvaluator & UsageReportExporter (CSV / JSON)
+└── OCQuotaTests/
+    └── main.swift               # Standalone unit test suite (no Xcode/XCTest required)
+```
 
 ```sh
 # Run standalone unit tests (no Xcode / XCTest required)

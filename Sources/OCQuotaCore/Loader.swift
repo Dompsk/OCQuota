@@ -110,11 +110,16 @@ public struct HTTPClient: Sendable {
     self.fetcher = Self.system
   }
 
-  public func get<T: Decodable>(_ urlString: String, headers: [String: String] = [:], as: T.Type) throws -> T {
+  public func get<T: Decodable>(
+    _ urlString: String,
+    headers: [String: String] = [:],
+    timeout: TimeInterval = 4.0,
+    as: T.Type
+  ) throws -> T {
     guard let url = URL(string: urlString) else {
       throw UsageLoaderError.failed("Invalid URL: \(urlString)")
     }
-    var request = URLRequest(url: url, timeoutInterval: 4.0)
+    var request = URLRequest(url: url, timeoutInterval: timeout)
     request.httpMethod = "GET"
     for (k, v) in headers {
       request.setValue(v, forHTTPHeaderField: k)
@@ -463,6 +468,93 @@ public enum LocalToolInspector {
       )
     }
 
+    // Claude Code CLI (`~/.claude/projects` + `claude` binary)
+    let claudeBin = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude", "\(home)/.local/bin/claude"].first {
+      fm.isExecutableFile(atPath: $0)
+    }
+    let claudeSummary = LocalAgentScanner.scanClaudeCode()
+    if claudeBin != nil || claudeSummary != nil {
+      let todayTok = claudeSummary?.tokensToday ?? 0
+      let winTok = claudeSummary?.tokensIn5hWindow ?? 0
+      let hasRecent = winTok > 0
+      var detailParts: [String] = []
+      if todayTok > 0 {
+        detailParts.append("วันนี้ \(ContextMath.compactCount(todayTok)) tokens")
+      }
+      if let earliest = claudeSummary?.earliestIn5hWindow {
+        let resetAt = earliest.addingTimeInterval(5 * 3600)
+        if resetAt > Date() {
+          detailParts.append("รอบ 5 ชม. รีเซ็ต \(ContextMath.formatResetCountdown(until: resetAt, now: Date()))")
+        }
+      }
+      if let m = claudeSummary?.modelName {
+        detailParts.append(m)
+      }
+      if detailParts.isEmpty {
+        detailParts.append("พร้อมใช้งาน (ยังไม่มีการใช้งานใน 24 ชม. ล่าสุด)")
+      }
+      tools.append(
+        ExternalToolDisplay(
+          id: "claude-code",
+          name: "Claude Code",
+          statusBadge: hasRecent ? "ใช้งานใน 5 ชม." : "ติดตั้งแล้ว",
+          isRunning: hasRecent,
+          detail: detailParts.joined(separator: " · "),
+          dashboardURL: "https://claude.ai/settings/usage",
+          dashboardLabel: "Claude Usage"
+        )
+      )
+    }
+
+    // Codex CLI / App (`~/.codex` + `codex` binary / `Codex.app`)
+    let codexBin = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", "\(home)/.local/bin/codex"].first {
+      fm.isExecutableFile(atPath: $0)
+    }
+    let hasCodexApp = fm.fileExists(atPath: "/Applications/Codex.app")
+    let hasCodexDir = fm.fileExists(atPath: "\(home)/.codex")
+    let codexRunning = runningNames.contains { $0.contains("codex") }
+    let codexSummary = LocalAgentScanner.scanCodexCLI()
+    if codexBin != nil || hasCodexApp || hasCodexDir || codexRunning {
+      var detailParts: [String] = []
+      if let pct = codexSummary?.rateLimitRemainingPercent {
+        detailParts.append("โควต้าเหลือ \(pct)%")
+      }
+      if let resetAt = codexSummary?.rateLimitResetAt, resetAt > Date() {
+        detailParts.append("รีเซ็ต \(ContextMath.formatResetCountdown(until: resetAt, now: Date()))")
+      }
+      if let tok = codexSummary?.tokensToday, tok > 0 {
+        detailParts.append("วันนี้ \(ContextMath.compactCount(tok)) tokens")
+      }
+      if detailParts.isEmpty {
+        detailParts.append(
+          fm.fileExists(atPath: "\(home)/.codex/auth.json")
+            ? "ล็อกอินแล้ว · ดูโควต้าเพิ่มเติมได้ที่ Codex Usage"
+            : "ติดตั้งแล้วในเครื่อง"
+        )
+      }
+      let badge: String
+      if let pct = codexSummary?.rateLimitRemainingPercent {
+        badge = "เหลือ \(pct)%"
+      } else if codexRunning {
+        badge = "กำลังเปิดอยู่"
+      } else if fm.fileExists(atPath: "\(home)/.codex/auth.json") {
+        badge = "ล็อกอินแล้ว"
+      } else {
+        badge = "ติดตั้งแล้ว"
+      }
+      tools.append(
+        ExternalToolDisplay(
+          id: "codex-cli",
+          name: "Codex CLI",
+          statusBadge: badge,
+          isRunning: codexRunning || (codexSummary?.tokensIn5hWindow ?? 0) > 0,
+          detail: detailParts.joined(separator: " · "),
+          dashboardURL: "https://chatgpt.com/codex/settings/usage",
+          dashboardLabel: "Codex Usage"
+        )
+      )
+    }
+
     let hasAGApp = fm.fileExists(atPath: "/Applications/Antigravity.app")
     let hasAGIDE = fm.fileExists(atPath: "/Applications/Antigravity IDE.app")
     let agRunning = runningNames.contains { $0.contains("antigravity") }
@@ -521,6 +613,42 @@ private final class LockedSlot<T>: @unchecked Sendable {
   }
 }
 
+/// Thread-safe in-memory TTL cache for OpenCode's `/api/model` catalog (~300KB)
+/// so frequent refreshes avoid repeatedly transferring and decoding hundreds of model definitions.
+public final class ModelCatalogCache: @unchecked Sendable {
+  private let lock = NSLock()
+  private let ttl: TimeInterval
+  private var cached: ModelsResponse?
+  private var cachedAt: Date?
+
+  public init(ttl: TimeInterval = 300) {
+    self.ttl = ttl
+  }
+
+  public func validValue(now: Date) -> ModelsResponse? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let cached, let cachedAt, now.timeIntervalSince(cachedAt) < ttl else {
+      return nil
+    }
+    return cached
+  }
+
+  public func store(_ value: ModelsResponse, now: Date) {
+    lock.lock()
+    cached = value
+    cachedAt = now
+    lock.unlock()
+  }
+
+  public func invalidate() {
+    lock.lock()
+    cached = nil
+    cachedAt = nil
+    lock.unlock()
+  }
+}
+
 public struct UsageLoader: Sendable {
   public typealias ToolScanner = @Sendable (String?) -> [ExternalToolDisplay]
   public typealias LocalModelReader = @Sendable () -> LocalOpenCodeModelState
@@ -531,25 +659,33 @@ public struct UsageLoader: Sendable {
   private let toolScanner: ToolScanner
   private let localModelReader: LocalModelReader
   private let antigravityScanner: AntigravityScanner
+  private let modelCache: ModelCatalogCache
 
   public init(
     cli: OpenCodeCLI = OpenCodeCLI(),
     http: HTTPClient = HTTPClient(),
     toolScanner: @escaping ToolScanner = LocalToolInspector.scan,
     localModelReader: @escaping LocalModelReader = LocalOpenCodeStateReader.read,
-    antigravityScanner: @escaping AntigravityScanner = LocalToolInspector.scanAntigravityActivity
+    antigravityScanner: @escaping AntigravityScanner = LocalToolInspector.scanAntigravityActivity,
+    modelCacheTTL: TimeInterval = 300
   ) {
     self.cli = cli
     self.http = http
     self.toolScanner = toolScanner
     self.localModelReader = localModelReader
     self.antigravityScanner = antigravityScanner
+    self.modelCache = ModelCatalogCache(ttl: modelCacheTTL)
+  }
+
+  public func invalidateModelCache() {
+    modelCache.invalidate()
   }
 
   public func load(
     selectedSessionID: String? = nil,
     now: Date = Date(),
-    timeZone: TimeZone = .current
+    timeZone: TimeZone = .current,
+    forceRefreshModels: Bool = false
   ) -> UsageSnapshot {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
@@ -557,9 +693,13 @@ public struct UsageLoader: Sendable {
     let startOfTodayMs = Int64(startOfToday.timeIntervalSince1970 * 1000.0)
     let startOf7Days = calendar.date(byAdding: .day, value: -6, to: startOfToday) ?? startOfToday
     let startOf7DaysMs = Int64(startOf7Days.timeIntervalSince1970 * 1000.0)
+    let monthComps = calendar.dateComponents([.year, .month], from: now)
+    let startOfMonth = calendar.date(from: monthComps) ?? startOfToday
+    let startOfMonthMs = Int64(startOfMonth.timeIntervalSince1970 * 1000.0)
     let tzEncoded = timeZone.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
     let statsPath = "/api/experimental/session/stats?from=\(startOfTodayMs)&timezone=\(tzEncoded)"
     let weeklyStatsPath = "/api/experimental/session/stats?from=\(startOf7DaysMs)&timezone=\(tzEncoded)"
+    let monthlyStatsPath = "/api/experimental/session/stats?from=\(startOfMonthMs)&timezone=\(tzEncoded)"
 
     let localModelState = localModelReader()
 
@@ -572,10 +712,12 @@ public struct UsageLoader: Sendable {
     let quotaSlot = LockedSlot<ParsedQuota?>(nil)
     let statsSlot = LockedSlot<SessionStatsResponse?>(nil)
     let weeklyStatsSlot = LockedSlot<SessionStatsResponse?>(nil)
+    let monthlyStatsSlot = LockedSlot<SessionStatsResponse?>(nil)
     let credsSlot = LockedSlot<CredentialsResponse?>(nil)
     let infoSlot = LockedSlot<OpenCodeInfoResponse?>(nil)
     let ollamaTagsSlot = LockedSlot<OllamaTagsResponse?>(nil)
     let ollamaPSSlot = LockedSlot<OllamaPSResponse?>(nil)
+    let lmStudioSlot = LockedSlot<LMStudioModelsResponse?>(nil)
 
     group.enter()
     queue.async {
@@ -589,10 +731,18 @@ public struct UsageLoader: Sendable {
       recentSlot.set(try? cli.get("/api/session?limit=10", as: SessionListResponse.self))
     }
 
-    group.enter()
-    queue.async {
-      defer { group.leave() }
-      modelsSlot.set(Result { try cli.get("/api/model", as: ModelsResponse.self) })
+    if !forceRefreshModels, let cachedModels = modelCache.validValue(now: now) {
+      modelsSlot.set(.success(cachedModels))
+    } else {
+      group.enter()
+      queue.async {
+        defer { group.leave() }
+        let result = Result { try cli.get("/api/model", as: ModelsResponse.self) }
+        if case .success(let fetched) = result {
+          modelCache.store(fetched, now: now)
+        }
+        modelsSlot.set(result)
+      }
     }
 
     group.enter()
@@ -618,6 +768,12 @@ public struct UsageLoader: Sendable {
     group.enter()
     queue.async {
       defer { group.leave() }
+      monthlyStatsSlot.set(try? cli.get(monthlyStatsPath, as: SessionStatsResponse.self))
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
       credsSlot.set(try? cli.get("/api/credential", as: CredentialsResponse.self))
     }
 
@@ -630,13 +786,19 @@ public struct UsageLoader: Sendable {
     group.enter()
     queue.async {
       defer { group.leave() }
-      ollamaTagsSlot.set(try? http.get("http://127.0.0.1:11434/api/tags", as: OllamaTagsResponse.self))
+      ollamaTagsSlot.set(try? http.get("http://127.0.0.1:11434/api/tags", timeout: 1.5, as: OllamaTagsResponse.self))
     }
 
     group.enter()
     queue.async {
       defer { group.leave() }
-      ollamaPSSlot.set(try? http.get("http://127.0.0.1:11434/api/ps", as: OllamaPSResponse.self))
+      ollamaPSSlot.set(try? http.get("http://127.0.0.1:11434/api/ps", timeout: 1.5, as: OllamaPSResponse.self))
+    }
+
+    group.enter()
+    queue.async {
+      defer { group.leave() }
+      lmStudioSlot.set(try? http.get("http://127.0.0.1:1234/v1/models", timeout: 1.2, as: LMStudioModelsResponse.self))
     }
 
     group.wait()
@@ -644,15 +806,21 @@ public struct UsageLoader: Sendable {
     let parsedQuota = quotaSlot.get()
     let dailyStats = statsSlot.get()
     let weeklyStats = weeklyStatsSlot.get()
+    let monthlyStats = monthlyStatsSlot.get()
     let recentSessions = recentSlot.get()
     let creds = credsSlot.get()?.data ?? []
     let openCodeVersion = infoSlot.get()?.version
 
     let openRouterKey = creds.first { $0.integrationID == "openrouter" && $0.active }?.value?.key
     let hasGoogleKey = creds.contains { $0.integrationID == "google" && $0.active && ($0.value?.key?.isEmpty == false) }
+    let deepSeekKey = creds.first { $0.integrationID == "deepseek" && $0.active }?.value?.key
+    let hasOpenAIKey = creds.contains { $0.integrationID == "openai" && $0.active && ($0.value?.key?.isEmpty == false) }
+    let hasAnthropicKey = creds.contains { $0.integrationID == "anthropic" && $0.active && ($0.value?.key?.isEmpty == false) }
+    let hasGroqKey = creds.contains { $0.integrationID == "groq" && $0.active && ($0.value?.key?.isEmpty == false) }
 
     let orKeySlot = LockedSlot<OpenRouterKeyData?>(nil)
     let orCreditsSlot = LockedSlot<OpenRouterCreditsData?>(nil)
+    let deepSeekBalanceSlot = LockedSlot<DeepSeekBalanceResponse?>(nil)
     let phase2Group = DispatchGroup()
 
     if let openRouterKey, !openRouterKey.isEmpty {
@@ -669,8 +837,78 @@ public struct UsageLoader: Sendable {
       }
     }
 
+    if let deepSeekKey, !deepSeekKey.isEmpty {
+      let headers = ["Authorization": "Bearer \(deepSeekKey)"]
+      phase2Group.enter()
+      queue.async {
+        defer { phase2Group.leave() }
+        deepSeekBalanceSlot.set(try? http.get("https://api.deepseek.com/user/balance", headers: headers, as: DeepSeekBalanceResponse.self))
+      }
+    }
+
     let externalTools = toolScanner(openCodeVersion)
     let agActivity = antigravityScanner(now)
+
+    func buildProviders() -> [ProviderCardDisplay] {
+      var list: [ProviderCardDisplay] = [
+        ProviderFormatter.openRouterCard(
+          keyData: orKeySlot.get(),
+          credits: orCreditsSlot.get(),
+          hasCredential: openRouterKey != nil,
+          now: now,
+          timeZone: timeZone
+        ),
+        ProviderFormatter.googleCard(
+          hasCredential: hasGoogleKey,
+          dailyStats: dailyStats?.data
+        ),
+        ProviderFormatter.ollamaCard(
+          tags: ollamaTagsSlot.get(),
+          ps: ollamaPSSlot.get()
+        ),
+      ]
+      if let lmCard = ProviderFormatter.lmStudioCard(models: lmStudioSlot.get()) {
+        list.append(lmCard)
+      }
+      if let dsCard = ProviderFormatter.deepSeekCard(
+        hasCredential: deepSeekKey != nil,
+        balance: deepSeekBalanceSlot.get(),
+        dailyStats: dailyStats?.data
+      ) {
+        list.append(dsCard)
+      }
+      if let openAICard = ProviderFormatter.apiProviderCard(
+        id: "openai",
+        name: "OpenAI API",
+        providerIDs: ["openai"],
+        dashboardURL: "https://platform.openai.com/usage",
+        hasCredential: hasOpenAIKey,
+        dailyStats: dailyStats?.data
+      ) {
+        list.append(openAICard)
+      }
+      if let anthropicCard = ProviderFormatter.apiProviderCard(
+        id: "anthropic",
+        name: "Anthropic API",
+        providerIDs: ["anthropic"],
+        dashboardURL: "https://console.anthropic.com/settings/billing",
+        hasCredential: hasAnthropicKey,
+        dailyStats: dailyStats?.data
+      ) {
+        list.append(anthropicCard)
+      }
+      if let groqCard = ProviderFormatter.apiProviderCard(
+        id: "groq",
+        name: "Groq API",
+        providerIDs: ["groq"],
+        dashboardURL: "https://console.groq.com/settings/limits",
+        hasCredential: hasGroqKey,
+        dailyStats: dailyStats?.data
+      ) {
+        list.append(groqCard)
+      }
+      return list
+    }
 
     do {
       guard let activeResult = activeSlot.get() else {
@@ -738,24 +976,6 @@ public struct UsageLoader: Sendable {
         }
       }
 
-      let providers = [
-        ProviderFormatter.openRouterCard(
-          keyData: orKeySlot.get(),
-          credits: orCreditsSlot.get(),
-          hasCredential: openRouterKey != nil,
-          now: now,
-          timeZone: timeZone
-        ),
-        ProviderFormatter.googleCard(
-          hasCredential: hasGoogleKey,
-          dailyStats: dailyStats?.data
-        ),
-        ProviderFormatter.ollamaCard(
-          tags: ollamaTagsSlot.get(),
-          ps: ollamaPSSlot.get()
-        ),
-      ]
-
       return SnapshotBuilder.make(
         active: active,
         recentSessions: recentSessions,
@@ -767,7 +987,8 @@ public struct UsageLoader: Sendable {
         parsedQuota: parsedQuota,
         dailyStats: dailyStats,
         weeklyStats: weeklyStats,
-        providers: providers,
+        monthlyStats: monthlyStats,
+        providers: buildProviders(),
         externalTools: externalTools,
         antigravityActivity: agActivity,
         fetchError: nil,
@@ -776,23 +997,6 @@ public struct UsageLoader: Sendable {
       )
     } catch {
       phase2Group.wait()
-      let providers = [
-        ProviderFormatter.openRouterCard(
-          keyData: orKeySlot.get(),
-          credits: orCreditsSlot.get(),
-          hasCredential: openRouterKey != nil,
-          now: now,
-          timeZone: timeZone
-        ),
-        ProviderFormatter.googleCard(
-          hasCredential: hasGoogleKey,
-          dailyStats: dailyStats?.data
-        ),
-        ProviderFormatter.ollamaCard(
-          tags: ollamaTagsSlot.get(),
-          ps: ollamaPSSlot.get()
-        ),
-      ]
       return SnapshotBuilder.make(
         active: nil,
         recentSessions: recentSessions,
@@ -804,7 +1008,8 @@ public struct UsageLoader: Sendable {
         parsedQuota: parsedQuota,
         dailyStats: dailyStats,
         weeklyStats: weeklyStats,
-        providers: providers,
+        monthlyStats: monthlyStats,
+        providers: buildProviders(),
         externalTools: externalTools,
         antigravityActivity: agActivity,
         fetchError: String(describing: error),

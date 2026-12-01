@@ -1,0 +1,342 @@
+import Foundation
+
+// MARK: - Monthly Spend Budget Evaluation
+
+public enum BudgetAlertLevel: Equatable, Sendable {
+  case disabled
+  case ok
+  case warning80
+  case exceeded100
+}
+
+public struct BudgetStatus: Equatable, Sendable {
+  public let spentUSD: Double
+  public let limitUSD: Double
+  public let usedPercent: Int
+  public let remainingUSD: Double
+  public let level: BudgetAlertLevel
+
+  public init(
+    spentUSD: Double,
+    limitUSD: Double,
+    usedPercent: Int,
+    remainingUSD: Double,
+    level: BudgetAlertLevel
+  ) {
+    self.spentUSD = spentUSD
+    self.limitUSD = limitUSD
+    self.usedPercent = usedPercent
+    self.remainingUSD = remainingUSD
+    self.level = level
+  }
+}
+
+public enum BudgetEvaluator {
+  public static func evaluate(spentUSD: Double, limitUSD: Double) -> BudgetStatus {
+    let safeSpent = max(0.0, spentUSD)
+    guard limitUSD > 0 else {
+      return BudgetStatus(
+        spentUSD: safeSpent,
+        limitUSD: 0,
+        usedPercent: 0,
+        remainingUSD: 0,
+        level: .disabled
+      )
+    }
+
+    let ratio = safeSpent / limitUSD
+    let usedPct = Int((ratio * 100.0).rounded())
+    let remaining = max(0.0, limitUSD - safeSpent)
+    let level: BudgetAlertLevel
+    if ratio >= 1.0 {
+      level = .exceeded100
+    } else if ratio >= 0.8 {
+      level = .warning80
+    } else {
+      level = .ok
+    }
+
+    return BudgetStatus(
+      spentUSD: safeSpent,
+      limitUSD: limitUSD,
+      usedPercent: usedPct,
+      remainingUSD: remaining,
+      level: level
+    )
+  }
+
+  public static func monthKey(for date: Date, timeZone: TimeZone = .current) -> String {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = timeZone
+    let formatter = DateFormatter()
+    formatter.calendar = cal
+    formatter.timeZone = timeZone
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM"
+    return formatter.string(from: date)
+  }
+}
+
+// MARK: - Usage Report Export (CSV & JSON)
+
+public enum UsageReportExporter {
+  public struct ExportReportPayload: Encodable, Sendable {
+    public struct ContextSection: Encodable, Sendable {
+      public let sessionName: String
+      public let modelName: String
+      public let providerName: String
+      public let usedTokens: Int
+      public let remainingTokens: Int
+      public let contextLimit: Int
+      public let remainingPercent: Int
+    }
+
+    public struct DailySection: Encodable, Sendable {
+      public let sessions: Int
+      public let prompts: Int
+      public let steps: Int
+      public let inputTokens: Int
+      public let outputTokens: Int
+      public let reasoningTokens: Int
+      public let cacheReadTokens: Int
+      public let cacheWriteTokens: Int
+      public let totalTokens: Int
+      public let costUSD: Double
+    }
+
+    public struct MonthlySection: Encodable, Sendable {
+      public let month: String
+      public let sessions: Int
+      public let prompts: Int
+      public let steps: Int
+      public let totalTokens: Int
+      public let costUSD: Double
+    }
+
+    public struct ModelEntry: Encodable, Sendable {
+      public let provider: String
+      public let model: String
+      public let steps: Int
+      public let totalTokens: Int
+      public let costUSD: Double
+    }
+
+    public struct ActivityEntry: Encodable, Sendable {
+      public let date: String
+      public let steps: Int
+    }
+
+    public struct ProviderEntry: Encodable, Sendable {
+      public let id: String
+      public let name: String
+      public let status: String
+      public let online: Bool
+      public let metric: String
+    }
+
+    public let exportedAt: String
+    public let version: String
+    public let context: ContextSection
+    public let dailyUsage: DailySection?
+    public let monthlyUsage: MonthlySection?
+    public let dailyModels: [ModelEntry]
+    public let weeklyActivity: [ActivityEntry]
+    public let providers: [ProviderEntry]
+  }
+
+  public static func defaultFilename(format: String, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+    let formatter = DateFormatter()
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = timeZone
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd"
+    return "ocquota-usage-\(formatter.string(from: now)).\(format)"
+  }
+
+  public static func makeCSV(from snapshot: UsageSnapshot, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+    let iso = ISO8601DateFormatter()
+    iso.timeZone = timeZone
+    let exportedAt = iso.string(from: now)
+
+    var lines: [String] = []
+    lines.append("section,date_or_id,name,provider,steps,tokens,cost_usd,detail")
+
+    // 1. Current context row
+    lines.append(
+      csvRow([
+        "context",
+        exportedAt,
+        snapshot.modelName,
+        snapshot.providerName,
+        "0",
+        "\(snapshot.used)",
+        "0.0000",
+        "remaining=\(snapshot.remaining)/\(snapshot.limit) (\(snapshot.remainingPercent)%)",
+      ])
+    )
+
+    // 2. Daily summary
+    if let daily = snapshot.dailyUsage {
+      lines.append(
+        csvRow([
+          "daily_summary",
+          exportedAt,
+          "Today",
+          "opencode",
+          "\(daily.steps)",
+          "\(daily.tokens.totalTokens)",
+          String(format: "%.4f", daily.cost),
+          "sessions=\(daily.sessions); prompts=\(daily.prompts); in=\(daily.tokens.input); out=\(daily.tokens.output); cache=\(daily.tokens.cache.read + daily.tokens.cache.write)",
+        ])
+      )
+
+      for row in daily.models {
+        lines.append(
+          csvRow([
+            "daily_model",
+            exportedAt,
+            row.modelID,
+            row.providerID,
+            "\(row.steps)",
+            "\(row.totalTokens)",
+            String(format: "%.4f", row.cost),
+            "",
+          ])
+        )
+      }
+
+      for pt in daily.weeklyActivity {
+        lines.append(
+          csvRow([
+            "weekly_activity",
+            pt.date,
+            pt.shortLabel,
+            "opencode",
+            "\(pt.steps)",
+            "0",
+            "0.0000",
+            pt.isToday ? "today" : "",
+          ])
+        )
+      }
+    }
+
+    // 3. Monthly summary
+    if let monthly = snapshot.monthlyUsage {
+      lines.append(
+        csvRow([
+          "monthly_summary",
+          monthly.monthKey,
+          "Month Total",
+          "opencode",
+          "\(monthly.steps)",
+          "\(monthly.tokens.totalTokens)",
+          String(format: "%.4f", monthly.cost),
+          "sessions=\(monthly.sessions); prompts=\(monthly.prompts)",
+        ])
+      )
+    }
+
+    // 4. Providers
+    for provider in snapshot.providers {
+      lines.append(
+        csvRow([
+          "provider",
+          provider.id,
+          provider.name,
+          provider.isOnline ? "online" : "offline",
+          "0",
+          "0",
+          "0.0000",
+          "\(provider.statusBadge): \(provider.primaryMetric)",
+        ])
+      )
+    }
+
+    return lines.joined(separator: "\n") + "\n"
+  }
+
+  public static func makeJSON(from snapshot: UsageSnapshot, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+    let iso = ISO8601DateFormatter()
+    iso.timeZone = timeZone
+
+    let dailySection: ExportReportPayload.DailySection? = snapshot.dailyUsage.map { d in
+      ExportReportPayload.DailySection(
+        sessions: d.sessions,
+        prompts: d.prompts,
+        steps: d.steps,
+        inputTokens: d.tokens.input,
+        outputTokens: d.tokens.output,
+        reasoningTokens: d.tokens.reasoning,
+        cacheReadTokens: d.tokens.cache.read,
+        cacheWriteTokens: d.tokens.cache.write,
+        totalTokens: d.tokens.totalTokens,
+        costUSD: d.cost
+      )
+    }
+
+    let monthlySection: ExportReportPayload.MonthlySection? = snapshot.monthlyUsage.map { m in
+      ExportReportPayload.MonthlySection(
+        month: m.monthKey,
+        sessions: m.sessions,
+        prompts: m.prompts,
+        steps: m.steps,
+        totalTokens: m.tokens.totalTokens,
+        costUSD: m.cost
+      )
+    }
+
+    let payload = ExportReportPayload(
+      exportedAt: iso.string(from: now),
+      version: "3.0.0",
+      context: ExportReportPayload.ContextSection(
+        sessionName: snapshot.sessionName,
+        modelName: snapshot.modelName,
+        providerName: snapshot.providerName,
+        usedTokens: snapshot.used,
+        remainingTokens: snapshot.remaining,
+        contextLimit: snapshot.limit,
+        remainingPercent: snapshot.remainingPercent
+      ),
+      dailyUsage: dailySection,
+      monthlyUsage: monthlySection,
+      dailyModels: (snapshot.dailyUsage?.models ?? []).map {
+        ExportReportPayload.ModelEntry(
+          provider: $0.providerID,
+          model: $0.modelID,
+          steps: $0.steps,
+          totalTokens: $0.totalTokens,
+          costUSD: $0.cost
+        )
+      },
+      weeklyActivity: (snapshot.dailyUsage?.weeklyActivity ?? []).map {
+        ExportReportPayload.ActivityEntry(date: $0.date, steps: $0.steps)
+      },
+      providers: snapshot.providers.map {
+        ExportReportPayload.ProviderEntry(
+          id: $0.id,
+          name: $0.name,
+          status: $0.statusBadge,
+          online: $0.isOnline,
+          metric: $0.primaryMetric
+        )
+      }
+    )
+
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    guard let data = try? encoder.encode(payload),
+          let str = String(data: data, encoding: .utf8)
+    else { return "{}\n" }
+    return str + "\n"
+  }
+
+  private static func csvRow(_ columns: [String]) -> String {
+    columns.map { col in
+      if col.contains(",") || col.contains("\"") || col.contains("\n") {
+        return "\"\(col.replacingOccurrences(of: "\"", with: "\"\""))\""
+      }
+      return col
+    }.joined(separator: ",")
+  }
+}

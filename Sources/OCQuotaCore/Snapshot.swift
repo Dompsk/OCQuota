@@ -242,6 +242,71 @@ public struct OllamaPSResponse: Decodable, Sendable {
   public let models: [OllamaRunningModel]
 }
 
+public struct LMStudioModelItem: Decodable, Sendable {
+  public let id: String
+
+  public init(id: String) {
+    self.id = id
+  }
+}
+
+public struct LMStudioModelsResponse: Decodable, Sendable {
+  public let data: [LMStudioModelItem]
+
+  public init(data: [LMStudioModelItem]) {
+    self.data = data
+  }
+}
+
+public struct DeepSeekBalanceInfo: Decodable, Sendable {
+  public let currency: String
+  public let totalBalance: String
+  public let grantedBalance: String?
+  public let toppedUpBalance: String?
+
+  enum CodingKeys: String, CodingKey {
+    case currency
+    case totalBalance = "total_balance"
+    case grantedBalance = "granted_balance"
+    case toppedUpBalance = "topped_up_balance"
+  }
+}
+
+public struct DeepSeekBalanceResponse: Decodable, Sendable {
+  public let isAvailable: Bool?
+  public let balanceInfos: [DeepSeekBalanceInfo]?
+
+  enum CodingKeys: String, CodingKey {
+    case isAvailable = "is_available"
+    case balanceInfos = "balance_infos"
+  }
+}
+
+public struct MonthlyUsageSummary: Equatable, Sendable {
+  public let monthKey: String
+  public let sessions: Int
+  public let prompts: Int
+  public let steps: Int
+  public let tokens: TokenUsage
+  public let cost: Double
+
+  public init(
+    monthKey: String,
+    sessions: Int,
+    prompts: Int,
+    steps: Int,
+    tokens: TokenUsage,
+    cost: Double
+  ) {
+    self.monthKey = monthKey
+    self.sessions = sessions
+    self.prompts = prompts
+    self.steps = steps
+    self.tokens = tokens
+    self.cost = cost
+  }
+}
+
 // MARK: - Display Models
 
 public enum SessionStatus: String, Equatable, Sendable {
@@ -601,6 +666,7 @@ public struct UsageSnapshot: Sendable {
   public let quotaSummary: String?
   public let consoleURL: String
   public let dailyUsage: DailyUsageDisplay?
+  public let monthlyUsage: MonthlyUsageSummary?
   public let providers: [ProviderCardDisplay]
   public let externalTools: [ExternalToolDisplay]
   public let antigravityActivity: AntigravityActivityInfo
@@ -628,6 +694,7 @@ public struct UsageSnapshot: Sendable {
     quotaSummary: String?,
     consoleURL: String = "https://opencode.ai/console",
     dailyUsage: DailyUsageDisplay? = nil,
+    monthlyUsage: MonthlyUsageSummary? = nil,
     providers: [ProviderCardDisplay] = [],
     externalTools: [ExternalToolDisplay] = [],
     antigravityActivity: AntigravityActivityInfo = AntigravityActivityInfo(),
@@ -654,6 +721,7 @@ public struct UsageSnapshot: Sendable {
     self.quotaSummary = quotaSummary
     self.consoleURL = consoleURL
     self.dailyUsage = dailyUsage
+    self.monthlyUsage = monthlyUsage
     self.providers = providers
     self.externalTools = externalTools
     self.antigravityActivity = antigravityActivity
@@ -711,6 +779,7 @@ public enum SnapshotBuilder {
     quota: String? = nil,
     dailyStats: SessionStatsResponse? = nil,
     weeklyStats: SessionStatsResponse? = nil,
+    monthlyStats: SessionStatsResponse? = nil,
     providers: [ProviderCardDisplay] = [],
     externalTools: [ExternalToolDisplay] = [],
     antigravityActivity: AntigravityActivityInfo = AntigravityActivityInfo(),
@@ -727,6 +796,7 @@ public enum SnapshotBuilder {
       now: now,
       timeZone: timeZone
     )
+    let monthlyDisplay = makeMonthlyUsage(from: monthlyStats?.data, now: now, timeZone: timeZone)
     let activeKeys = Set((active?.data ?? [:]).keys)
     let choices = makeSessionChoices(
       recentSessions: recentSessions,
@@ -750,6 +820,7 @@ public enum SnapshotBuilder {
         quotaSummary: resolvedQuotaSummary,
         consoleURL: resolvedConsoleURL,
         dailyUsage: dailyDisplay,
+        monthlyUsage: monthlyDisplay,
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
@@ -797,6 +868,7 @@ public enum SnapshotBuilder {
           quotaSummary: resolvedQuotaSummary,
           consoleURL: resolvedConsoleURL,
           dailyUsage: dailyDisplay,
+          monthlyUsage: monthlyDisplay,
           providers: providers,
           externalTools: externalTools,
           antigravityActivity: antigravityActivity,
@@ -843,6 +915,7 @@ public enum SnapshotBuilder {
           quotaSummary: resolvedQuotaSummary,
           consoleURL: resolvedConsoleURL,
           dailyUsage: dailyDisplay,
+          monthlyUsage: monthlyDisplay,
           providers: providers,
           externalTools: externalTools,
           antigravityActivity: antigravityActivity,
@@ -887,6 +960,7 @@ public enum SnapshotBuilder {
         quotaSummary: resolvedQuotaSummary,
         consoleURL: resolvedConsoleURL,
         dailyUsage: dailyDisplay,
+        monthlyUsage: monthlyDisplay,
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
@@ -922,6 +996,7 @@ public enum SnapshotBuilder {
         quotaSummary: resolvedQuotaSummary,
         consoleURL: resolvedConsoleURL,
         dailyUsage: dailyDisplay,
+        monthlyUsage: monthlyDisplay,
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
@@ -955,6 +1030,7 @@ public enum SnapshotBuilder {
       quotaSummary: resolvedQuotaSummary,
       consoleURL: resolvedConsoleURL,
       dailyUsage: dailyDisplay,
+      monthlyUsage: monthlyDisplay,
       providers: providers,
       externalTools: externalTools,
       antigravityActivity: antigravityActivity,
@@ -1067,6 +1143,22 @@ public enum SnapshotBuilder {
       resetText: resetText,
       models: modelRows,
       weeklyActivity: weeklyPoints
+    )
+  }
+
+  private static func makeMonthlyUsage(
+    from info: SessionStatsInfo?,
+    now: Date,
+    timeZone: TimeZone
+  ) -> MonthlyUsageSummary? {
+    guard let info else { return nil }
+    return MonthlyUsageSummary(
+      monthKey: BudgetEvaluator.monthKey(for: now, timeZone: timeZone),
+      sessions: info.sessions,
+      prompts: info.prompts,
+      steps: info.steps,
+      tokens: info.tokens,
+      cost: info.cost
     )
   }
 
@@ -1258,6 +1350,109 @@ public enum ProviderFormatter {
       isOnline: true,
       primaryMetric: firstSummary,
       secondaryMetric: runningText
+    )
+  }
+
+  public static func lmStudioCard(models: LMStudioModelsResponse?) -> ProviderCardDisplay? {
+    guard let models else { return nil }
+    let count = models.data.count
+    let primary = models.data.first?.id ?? "ยังไม่ได้โหลดโมเดลใน LM Studio"
+    let secondary = count > 1
+      ? "พร้อมใช้ทั้งหมด \(count) โมเดล (localhost:1234 · ฟรีบนเครื่อง)"
+      : "เซิร์ฟเวอร์ทำงานที่ localhost:1234 (รันบนเครื่อง ไม่จำกัด token)"
+    return ProviderCardDisplay(
+      id: "lmstudio",
+      name: "LM Studio (Local)",
+      statusBadge: count > 0 ? "พร้อมใช้ (\(count))" : "ออนไลน์",
+      isOnline: true,
+      primaryMetric: primary,
+      secondaryMetric: secondary
+    )
+  }
+
+  public static func deepSeekCard(
+    hasCredential: Bool,
+    balance: DeepSeekBalanceResponse?,
+    dailyStats: SessionStatsInfo?
+  ) -> ProviderCardDisplay? {
+    let dashboard = "https://platform.deepseek.com/usage"
+    let dsModels = (dailyStats?.models ?? []).filter { $0.model.providerID == "deepseek" }
+    let tokensToday = dsModels.reduce(0) { $0 + $1.tokens.totalTokens }
+    guard hasCredential || tokensToday > 0 else { return nil }
+
+    if let info = balance?.balanceInfos?.first {
+      let currencySymbol = info.currency == "USD" ? "$" : (info.currency == "CNY" ? "¥" : "\(info.currency) ")
+      let primary = "ยอดคงเหลือ \(currencySymbol)\(info.totalBalance)"
+      var parts: [String] = []
+      if let topped = info.toppedUpBalance, !topped.isEmpty {
+        parts.append("เติมเงิน \(currencySymbol)\(topped)")
+      }
+      if let granted = info.grantedBalance, !granted.isEmpty, granted != "0.00" {
+        parts.append("โบนัส \(currencySymbol)\(granted)")
+      }
+      if tokensToday > 0 {
+        parts.append("วันนี้ \(ContextMath.compactCount(tokensToday)) tokens")
+      }
+      return ProviderCardDisplay(
+        id: "deepseek",
+        name: "DeepSeek API",
+        statusBadge: balance?.isAvailable == false ? "เครดิตหมด" : "เชื่อมต่อแล้ว",
+        isOnline: balance?.isAvailable ?? true,
+        primaryMetric: primary,
+        secondaryMetric: parts.isEmpty ? nil : parts.joined(separator: " · "),
+        dashboardURL: dashboard
+      )
+    }
+
+    let primary = tokensToday > 0
+      ? "ใช้ผ่าน OpenCode วันนี้ \(ContextMath.compactCount(tokensToday)) tokens"
+      : "มี API Key พร้อมใช้งานใน OpenCode"
+    return ProviderCardDisplay(
+      id: "deepseek",
+      name: "DeepSeek API",
+      statusBadge: "มี API Key",
+      isOnline: true,
+      primaryMetric: primary,
+      secondaryMetric: "ดูยอดเครดิตและ Usage เพิ่มเติมใน DeepSeek Platform",
+      dashboardURL: dashboard
+    )
+  }
+
+  public static func apiProviderCard(
+    id: String,
+    name: String,
+    providerIDs: [String],
+    dashboardURL: String,
+    hasCredential: Bool,
+    dailyStats: SessionStatsInfo?
+  ) -> ProviderCardDisplay? {
+    let matched = (dailyStats?.models ?? []).filter { row in
+      guard let pid = row.model.providerID?.lowercased() else { return false }
+      return providerIDs.contains(pid)
+    }
+    let tokensToday = matched.reduce(0) { $0 + $1.tokens.totalTokens }
+    let costToday = matched.reduce(0.0) { $0 + $1.cost }
+    guard hasCredential || tokensToday > 0 else { return nil }
+
+    let primary: String
+    if tokensToday > 0 {
+      if costToday > 0 {
+        primary = String(format: "วันนี้ %@ tokens ($%.4f)", ContextMath.compactCount(tokensToday), costToday)
+      } else {
+        primary = "ใช้ผ่าน OpenCode วันนี้ \(ContextMath.compactCount(tokensToday)) tokens"
+      }
+    } else {
+      primary = "พร้อมใช้งาน (วันนี้ยังไม่ได้เรียกผ่าน OpenCode)"
+    }
+
+    return ProviderCardDisplay(
+      id: id,
+      name: name,
+      statusBadge: hasCredential ? "มี API Key" : "ใช้งานวันนี้",
+      isOnline: true,
+      primaryMetric: primary,
+      secondaryMetric: "ดูเครดิตและขีดจำกัดการใช้งานแบบละเอียดใน Dashboard",
+      dashboardURL: dashboardURL
     )
   }
 }
