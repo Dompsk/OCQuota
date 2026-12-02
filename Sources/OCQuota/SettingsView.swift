@@ -82,6 +82,16 @@ struct SettingsContentView: View {
           store.setMenuBarShowRing(newValue)
         }
 
+        Toggle(isOn: $store.hideMenuBarItem) {
+          Text(store.t("ซ่อนจากแถบเมนูด้านบน (เปิดด้วย ⌥⇧O)", "Hide from menu bar (open with ⌥⇧O)"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.hideMenuBarItem) { _, newValue in
+          store.setHideMenuBarItem(newValue)
+        }
+
         Toggle(isOn: $store.globalHotkeyEnabled) {
           Text(store.t("คีย์ลัดเรียกเปิดจากทุกแอป (⌥⇧O)", "Global hotkey from any app (⌥⇧O)"))
             .font(.caption)

@@ -25,6 +25,7 @@ final class UsageStore: ObservableObject {
   @Published var compactShowAGDetail: Bool = false
   @Published var menuHoverToOpen: Bool
   @Published var menuBarShowRing: Bool
+  @Published var hideMenuBarItem: Bool
   @Published var globalHotkeyEnabled: Bool
   @Published var popoverTheme: PopoverGlassTheme
   @Published var showSettings: Bool = false
@@ -74,6 +75,7 @@ final class UsageStore: ObservableObject {
   private let menuDropdownCompactKey = "OCQuota.menuDropdownCompact"
   private let menuHoverKey = "OCQuota.menuHoverToOpen"
   private let menuRingKey = "OCQuota.menuBarShowRing"
+  private let hideMenuBarKey = "OCQuota.hideMenuBarItem"
   private let globalHotkeyKey = "OCQuota.globalHotkeyEnabled"
   private let popoverThemeKey = "OCQuota.popoverTheme"
   private let refreshIntervalKey = "OCQuota.refreshIntervalSeconds"
@@ -142,6 +144,7 @@ final class UsageStore: ObservableObject {
     let savedLowCtxNotify = defaults.object(forKey: lowCtxNotifyKey) != nil ? defaults.bool(forKey: lowCtxNotifyKey) : true
     let savedMenuHover = defaults.object(forKey: menuHoverKey) != nil ? defaults.bool(forKey: menuHoverKey) : true
     let savedMenuRing = defaults.object(forKey: menuRingKey) != nil ? defaults.bool(forKey: menuRingKey) : true
+    let savedHideMenuBar = defaults.bool(forKey: hideMenuBarKey)
     let savedGlobalHotkey = defaults.object(forKey: globalHotkeyKey) != nil ? defaults.bool(forKey: globalHotkeyKey) : true
     let savedRefreshInterval = defaults.object(forKey: refreshIntervalKey) != nil ? defaults.integer(forKey: refreshIntervalKey) : 20
     let savedLowCtxThreshold = defaults.object(forKey: lowCtxThresholdKey) != nil ? defaults.integer(forKey: lowCtxThresholdKey) : 15
@@ -159,7 +162,8 @@ final class UsageStore: ObservableObject {
     self.menuDropdownCompact = defaults.bool(forKey: menuDropdownCompactKey)
     self.menuHoverToOpen = savedMenuHover
     self.menuBarShowRing = savedMenuRing
-    self.globalHotkeyEnabled = savedGlobalHotkey
+    self.hideMenuBarItem = savedHideMenuBar
+    self.globalHotkeyEnabled = savedHideMenuBar ? true : savedGlobalHotkey
     self.popoverTheme = defaults.string(forKey: popoverThemeKey).flatMap(PopoverGlassTheme.init(rawValue:)) ?? .blackGlass
     self.refreshIntervalSeconds = [10, 20, 60].contains(savedRefreshInterval) ? savedRefreshInterval : 20
     self.lowContextThresholdPercent = [10, 15, 20, 30].contains(savedLowCtxThreshold) ? savedLowCtxThreshold : 15
@@ -640,6 +644,14 @@ final class UsageStore: ObservableObject {
     UserDefaults.standard.set(enabled, forKey: menuRingKey)
   }
 
+  func setHideMenuBarItem(_ hidden: Bool) {
+    hideMenuBarItem = hidden
+    UserDefaults.standard.set(hidden, forKey: hideMenuBarKey)
+    if hidden && !globalHotkeyEnabled {
+      setGlobalHotkeyEnabled(true)
+    }
+  }
+
   func setGlobalHotkeyEnabled(_ enabled: Bool) {
     globalHotkeyEnabled = enabled
     UserDefaults.standard.set(enabled, forKey: globalHotkeyKey)
@@ -672,6 +684,7 @@ final class UsageStore: ObservableObject {
     setMenuBarDisplayMode(.full)
     setMenuHoverToOpen(true)
     setMenuBarShowRing(true)
+    setHideMenuBarItem(false)
     setGlobalHotkeyEnabled(true)
     setMenuDropdownCompact(false)
     setRefreshInterval(20)

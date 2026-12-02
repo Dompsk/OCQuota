@@ -93,6 +93,7 @@ final class MenuBarController: NSObject {
   private var dropdownPanel: KeyablePanel?
   private var hostingController: NSHostingController<MenuBarDropdownWrapperView>?
   private var titleCancellable: AnyCancellable?
+  private var visibilityCancellable: AnyCancellable?
   private var hoverOverButton = false
   private var hoverOverPanel = false
   private var closeWorkItem: DispatchWorkItem?
@@ -120,6 +121,12 @@ final class MenuBarController: NSObject {
     super.init()
     configureStatusItem()
     bindTitleUpdates()
+    statusItem.isVisible = !store.hideMenuBarItem
+    visibilityCancellable = store.$hideMenuBarItem
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] hidden in
+        self?.statusItem.isVisible = !hidden
+      }
   }
 
   private func configureStatusItem() {
@@ -328,8 +335,13 @@ final class MenuBarController: NSObject {
     let screen = statusItem.button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-    let buttonFrame = statusItem.button?.window?.frame
-      ?? NSRect(x: visible.maxX - 180, y: visible.maxY, width: 108, height: 24)
+    let rawButtonFrame = statusItem.isVisible ? statusItem.button?.window?.frame : nil
+    let buttonFrame: NSRect
+    if let f = rawButtonFrame, f.width > 0, visible.intersects(NSRect(x: f.minX, y: f.minY - 10, width: f.width, height: f.height + 20)) {
+      buttonFrame = f
+    } else {
+      buttonFrame = NSRect(x: visible.maxX - panelWidth / 2 - 12, y: visible.maxY, width: 108, height: 24)
+    }
 
     let height = currentPanelHeight
     let rawX = buttonFrame.midX - panelWidth / 2

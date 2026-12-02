@@ -25,7 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    // Never open a blank default window when re-launching OCQuota.app
+    // If menu bar icon is hidden, re-opening OCQuota.app pops open the panel so the user is never locked out.
+    if store.hideMenuBarItem {
+      menuBarController?.toggleDropdownFromHotkey()
+    }
     return false
   }
 }
