@@ -1,25 +1,31 @@
-# OCQuota — Project Overview (v3.0)
+# OCQuota — Project Overview (v3.2)
 
-เอกสารสรุปสถาปัตยกรรมโปรเจกต์ **OCQuota (v3.0)**: แอป macOS Menu Bar + Desktop Widget แบบ Native (Swift 6 / AppKit + SwiftUI) สำหรับติดตาม **โทเค็น Context, Cache Hit %, กราฟ 7 วัน, งบรายเดือน, เวลารีเซ็ต (Reset), โควต้า Multi-Provider และ AI Coding Tools บนเครื่อง**
+เอกสารสรุปสถาปัตยกรรมโปรเจกต์ **OCQuota (v3.2)**: แอป macOS Menu Bar แบบ Native (Swift 6 / AppKit + SwiftUI) สำหรับติดตาม **โทเค็น Context, Burn Rate, Cache Hit %, กราฟ 7 วัน, งบรายเดือน, เวลารีเซ็ต (Reset), โควต้า Multi-Provider, AI Coding Tools และคู่มือเปรียบเทียบโมเดล Antigravity**
 
 ## โครงสร้างโปรเจกต์
 
 ```text
 OCQuota/
-├── .github/workflows/ci.yml            # GitHub Actions CI (macOS build + OCQuotaTests)
+├── .github/workflows/
+│   ├── ci.yml                          # GitHub Actions CI (macOS build + OCQuotaTests)
+│   └── release.yml                     # Auto-build & publish OCQuota-<tag>-macos.zip on v* tags
 ├── Package.swift                       # SwiftPM package (Swift 6, macOS 14+)
 ├── README.md                           # คู่มือใช้งานและติดตั้งสำหรับ GitHub
 ├── PROJECT.md                          # เอกสารสรุปสถาปัตยกรรม
-├── install.sh                          # build release + ติดตั้ง ~/Applications/OCQuota.app + เปิดแอป
+├── install.sh                          # build release + ฝัง AppIcon.icns + ติดตั้ง ~/Applications/OCQuota.app
+├── Resources/AppIcon.icns              # ไอคอนแอปโทน Obsidian Black Glass
+├── scripts/generate_icon.swift         # สคริปต์สร้าง AppIcon.icns ด้วย CoreGraphics
 └── Sources/
     ├── OCQuota/
     │   ├── main.swift                  # Pure AppKit @main + AppDelegate
-    │   ├── UsageStore.swift            # State, SSE watcher, file watcher, Budget Alert, CSV/JSON Export
+    │   ├── UsageStore.swift            # State, SSE watcher, file watcher, Budget Alert, CSV/JSON Export, Updates
     │   ├── Localization.swift          # ระบบสลับภาษา ไทย / English (TH / EN)
-    │   ├── MenuBarController.swift     # Status item hover tracking + boring.notch 2-stage liquid unfurl
-    │   ├── PopoverView.swift           # 3-tab Obsidian Black Glass / Frosted Glass UI + Compact mode
-    │   ├── SettingsView.swift          # หน้าตั้งค่าครบวงจร (ภาษา, ธีม, วิดเจ็ต, งบรายเดือน, Export)
-    │   └── WidgetWindow.swift          # Desktop Widget 4 สไตล์ (Dynamic Island / Classic / Glass / Neon)
+    │   ├── GlassComponents.swift       # Shared glass backdrop, bouncy buttons & hover tracking
+    │   ├── GlobalHotkeyManager.swift   # คีย์ลัดเรียกเปิดจากทุกแอป (⌥⇧O)
+    │   ├── MenuBarController.swift     # Status item mini ring + hover tracking + boring.notch 2-stage liquid unfurl
+    │   ├── PopoverView.swift           # 3-tab Obsidian Black Glass / Frosted Glass UI + Compact mode + AG drawer
+    │   ├── AntigravityGuideView.swift  # คู่มือเปรียบเทียบโมเดล Antigravity & แนวทางใช้โควต้า
+    │   └── SettingsView.swift          # หน้าตั้งค่าครบวงจร (ภาษา, ธีม, คีย์ลัด, งบรายเดือน, Export, อัปเดต)
     ├── OCQuotaCore/
     │   ├── Core.swift                  # โครงสร้าง token/โมเดล + ContextMath (Cache Hit %, Reset countdown)
     │   ├── Snapshot.swift              # UsageSnapshot, ProviderFormatter, QuotaFormatter, AntigravityTracker

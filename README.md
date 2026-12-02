@@ -2,20 +2,20 @@
 
 # OCQuota
 
-**Native macOS Menu Bar & Desktop Widget for monitoring OpenCode context tokens, reset timers, multi-provider quotas, spend budgets, and local AI coding tools.**
+**Native macOS Menu Bar App for monitoring OpenCode context tokens, reset timers, multi-provider quotas, spend budgets, local AI coding tools, and Antigravity model selection.**
 
 [![CI](https://github.com/Dompsk/OCQuota/actions/workflows/ci.yml/badge.svg)](https://github.com/Dompsk/OCQuota/actions/workflows/ci.yml)
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
 [![Release](https://img.shields.io/github/v/tag/Dompsk/OCQuota?label=version&style=flat-square&color=blue)](https://github.com/Dompsk/OCQuota/tags)
 
-*Hover-to-unfold `boring.notch`-style Obsidian Black Glass UI · Realtime SSE + Model Cache · TH / EN Support · 4 Widget Styles*
+*Hover-to-unfold `boring.notch`-style Obsidian Black Glass UI · Realtime SSE + Model Cache · Antigravity Model Guide · TH / EN Support*
 
 </div>
 
 ---
 
-## ✨ Features (v3.1)
+## ✨ Features (v3.2)
 
 - **Menu Bar Mini Ring, Global Hotkey & Hover Unfurl (`boring.notch` style)**
   - Displays a crisp **mini circular progress ring** beside remaining context tokens and percentage (e.g. `◯ OC 1.0M · 97%`, `OC 97%`, or `OC 97% · AG 3h`).
@@ -36,8 +36,8 @@
 - **Monthly Spend Budget Alerts & Export Reports**
   - Set a monthly USD budget (`$10 – $200`) in `⚙️ Settings` to track monthly OpenCode spend and get macOS notifications at **80%** and **100%**.
   - **Export Usage Report** to **CSV** or **JSON** anytime from Settings or the `Consoles` menu.
-- **Desktop Widget (4 Selectable Styles + Smart Full-Screen Auto-Hide)**
-  - **Dynamic Island**, **Classic**, **Glass Ring**, and **Neon HUD** styles with persisted position, opacity (`55%–100%`), Compact sizing, Always-on-Top pinning, and **Smart Auto-Hide** when any app enters full-screen.
+- **Built-in Antigravity Model Guide (`คู่มือ AG`)**
+  - 1-click model comparison table right from the footer (or Antigravity card) with best-use guidance, quota-saving badges (`แนะนำให้ประหยัด`, `งานเบา`, `ตัวหลักที่แนะนำ`), and click-to-select active model tracking.
 - **Bilingual Settings (`ไทย` / `EN`) & Built-in Update Checker**
   - Switch between Thai and English instantly inside `⚙️ Settings`, check for new GitHub Releases in 1 click, enable **Launch at Login** (`SMAppService`), and 1-click **Restart** (`⌘⇧R`).
 
@@ -97,10 +97,12 @@ Sources/
 │   ├── main.swift               # AppKit @main entry point & AppDelegate
 │   ├── UsageStore.swift         # State, SSE watcher, polling, budget alerts, CSV/JSON export
 │   ├── Localization.swift       # Thai / English language switcher & UI enums
-│   ├── MenuBarController.swift  # Status item hover overlay & boring.notch 2-stage liquid unfurl
-│   ├── PopoverView.swift        # 3-tab glass dashboard & compact view
-│   ├── SettingsView.swift       # Built-in settings (Language, Theme, Widget, Budget, Export)
-│   └── WidgetWindow.swift       # 4 Desktop Widget styles (Dynamic Island, Classic, Glass, Neon)
+│   ├── GlassComponents.swift    # Shared glass backdrop, bouncy button style & hover tracking
+│   ├── GlobalHotkeyManager.swift # Carbon global hotkey (⌥⇧O)
+│   ├── MenuBarController.swift  # Status item ring, hover overlay & boring.notch 2-stage liquid unfurl
+│   ├── PopoverView.swift        # 3-tab glass dashboard & compact view with AG quick drawer
+│   ├── AntigravityGuideView.swift # Built-in Antigravity model comparison & quota guide
+│   └── SettingsView.swift       # Built-in settings (Language, Theme, Alerts, Budget, Export, Updates)
 ├── OCQuotaCore/
 │   ├── Core.swift               # Token/model types & ContextMath
 │   ├── Snapshot.swift           # UsageSnapshot, ProviderFormatter, QuotaFormatter, AntigravityTracker

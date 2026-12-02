@@ -55,7 +55,7 @@ jobs:
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleVersion</key>
-            <string>24</string>
+            <string>25</string>
             <key>CFBundleShortVersionString</key>
             <string>${VERSION}</string>
             <key>LSMinimumSystemVersion</key>

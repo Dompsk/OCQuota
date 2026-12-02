@@ -8,13 +8,19 @@ struct QuotaPopoverView: View {
   private var snap: UsageSnapshot { store.snapshot }
 
   var body: some View {
-    let isCompactNow = store.menuDropdownCompact && !store.showSettings
+    let isCompactNow = store.menuDropdownCompact && !store.showSettings && !store.showAGGuide
     VStack(alignment: .leading, spacing: isCompactNow ? 9 : 11) {
       headerSection
 
       if store.showSettings {
         ScrollView(.vertical, showsIndicators: false) {
           SettingsContentView(store: store)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 416)
+      } else if store.showAGGuide {
+        ScrollView(.vertical, showsIndicators: false) {
+          AntigravityGuideView(store: store)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: 416)
@@ -299,6 +305,12 @@ struct QuotaPopoverView: View {
 
         Spacer()
 
+        Button(store.t("คู่มือ", "Guide")) {
+          store.toggleAGGuide()
+        }
+        .buttonStyle(.link)
+        .font(.caption2)
+
         Button(store.t("เปิดเต็ม ↗", "Full ↗")) {
           store.openAntigravityTabInFullView()
         }
@@ -315,9 +327,13 @@ struct QuotaPopoverView: View {
 
   private var headerSection: some View {
     HStack(alignment: .center, spacing: 7) {
-      if store.showSettings {
+      if store.showSettings || store.showAGGuide {
         Button {
-          store.toggleSettings()
+          if store.showSettings {
+            store.toggleSettings()
+          } else {
+            store.toggleAGGuide()
+          }
         } label: {
           HStack(spacing: 3) {
             Image(systemName: "chevron.left")
@@ -333,7 +349,7 @@ struct QuotaPopoverView: View {
         .buttonStyle(BouncyButtonStyle())
         .focusEffectDisabled()
 
-        Text(store.t("ตั้งค่า", "Settings"))
+        Text(store.showSettings ? store.t("ตั้งค่า", "Settings") : store.t("คู่มือ Antigravity", "Antigravity Guide"))
           .font(.system(size: 14, weight: .bold, design: .rounded))
       } else {
         Text("OCQuota")
@@ -348,7 +364,7 @@ struct QuotaPopoverView: View {
           .foregroundStyle(.orange)
           .help(store.t("ปักเปิดค้างอยู่ (คลิกที่แถบเมนูหรือนอกหน้าต่างเพื่อปิด)", "Pinned open (click menu bar or outside to close)"))
       }
-      if !store.showSettings {
+      if !store.showSettings && !store.showAGGuide {
         if store.isRefreshing {
           ProgressView()
             .controlSize(.small)
@@ -1020,6 +1036,11 @@ struct QuotaPopoverView: View {
           active: ag.isRunning
         )
         Spacer()
+        Button(store.t("คู่มือโมเดล", "Guide")) {
+          store.toggleAGGuide()
+        }
+        .buttonStyle(.link)
+        .font(.caption2)
         if ag.isInstalled {
           Button(store.t("เปิดแอป ↗", "Open ↗")) {
             store.openAntigravityApp()
@@ -1211,21 +1232,33 @@ struct QuotaPopoverView: View {
       .keyboardShortcut("r")
 
       Button {
-        store.toggleWidgetVisible()
+        store.toggleAGGuide()
       } label: {
         HStack(spacing: 4) {
-          Image(systemName: store.widgetVisible ? "macwindow.badge.plus" : "macwindow")
+          Image(systemName: store.showAGGuide ? "book.fill" : "book.closed")
             .font(.system(size: 10, weight: .semibold))
-          Text(store.widgetVisible ? store.t("ซ่อน", "Hide") : store.t("วิดเจ็ต", "Widget"))
+          Text(store.t("คู่มือ AG", "AG Guide"))
             .font(.system(size: 11, weight: .medium, design: .rounded))
         }
+        .foregroundStyle(store.showAGGuide ? .white : .primary)
         .fixedSize()
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(glassPillBackground)
+        .background(
+          Group {
+            if store.showAGGuide {
+              Capsule()
+                .fill(Color.white.opacity(0.20))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.30), lineWidth: 0.75))
+            } else {
+              glassPillBackground
+            }
+          }
+        )
       }
       .buttonStyle(BouncyButtonStyle())
       .focusEffectDisabled()
+      .help(store.t("เปิดคู่มือเปรียบเทียบโมเดล Antigravity", "Open Antigravity Model Guide"))
 
       Menu {
         Button("OpenCode Console") { openURL(snap.consoleURL) }

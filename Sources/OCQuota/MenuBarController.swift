@@ -108,7 +108,7 @@ final class MenuBarController: NSObject {
   private let compactWithAGPanelHeight: CGFloat = 418
 
   private var currentPanelHeight: CGFloat {
-    if store.menuDropdownCompact && !store.showSettings {
+    if store.menuDropdownCompact && !store.showSettings && !store.showAGGuide {
       return store.compactShowAGDetail ? compactWithAGPanelHeight : compactPanelHeight
     }
     return expandedPanelHeight
@@ -469,7 +469,7 @@ struct MenuBarDropdownWrapperView: View {
   }
 
   var body: some View {
-    let isCompactNow = store.menuDropdownCompact && !store.showSettings
+    let isCompactNow = store.menuDropdownCompact && !store.showSettings && !store.showAGGuide
     let isBlackGlass = store.popoverTheme == .blackGlass
 
     let earOpen: CGFloat = 14
@@ -482,7 +482,7 @@ struct MenuBarDropdownWrapperView: View {
     let closedShellWidth: CGFloat = max(116, store.menuAnchorWidth)
 
     let targetContentHeight: CGFloat = {
-      if store.showSettings { return 538 }
+      if store.showSettings || store.showAGGuide { return 538 }
       if isCompactNow { return store.compactShowAGDetail ? 366 : 244 }
       return 552
     }()
@@ -587,6 +587,7 @@ struct MenuBarDropdownWrapperView: View {
       .animation(.spring(response: 0.34, dampingFraction: 0.76), value: store.menuDropdownCompact)
       .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.compactShowAGDetail)
       .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.showSettings)
+      .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.showAGGuide)
       .preferredColorScheme(.dark)
 
       Spacer(minLength: 0)

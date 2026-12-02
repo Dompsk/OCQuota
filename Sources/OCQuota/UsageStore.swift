@@ -6,17 +6,10 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class UsageStore: ObservableObject {
-  static let antigravityModelOptions = [
-    "Gemini 4 Neon",
-    "Gemini 4 Pro",
-    "Gemini 4 Flash",
-    "Claude Sonnet",
-    "Claude Opus",
-  ]
-
+  static let antigravityModelOptions = AntigravityModelGuideItem.allModels.map(\.name)
   static let budgetPresetOptions: [Double] = [0, 10, 20, 50, 100, 200]
   static let agQuotaReferencePresets: [Int] = [40, 80, 150, 300]
-  static let appVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.1.0"
+  static let appVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.2.0"
 
   @Published private(set) var snapshot: UsageSnapshot
   @Published private(set) var isRefreshing: Bool = false
@@ -24,16 +17,6 @@ final class UsageStore: ObservableObject {
   @Published var selectedTab: PopoverTab = .opencode
   @Published var language: AppLanguage
   @Published private(set) var sseConnected: Bool = false
-  @Published var widgetVisible: Bool
-  @Published var widgetAlwaysOnTop: Bool
-  @Published var widgetCompact: Bool
-  @Published var widgetAutoHideFullScreen: Bool
-  @Published var widgetTheme: WidgetTheme
-  @Published var widgetOpacity: Double
-  @Published var widgetHovered: Bool = false
-  @Published var notchExpanded: Bool = false
-  @Published var notchPinnedOpen: Bool = false
-  @Published var islandAlignLeading: Bool = false
   @Published var menuDropdownShown: Bool = false
   @Published var menuContentRevealed: Bool = false
   @Published var menuAnchorWidth: CGFloat = 124
@@ -45,6 +28,7 @@ final class UsageStore: ObservableObject {
   @Published var globalHotkeyEnabled: Bool
   @Published var popoverTheme: PopoverGlassTheme
   @Published var showSettings: Bool = false
+  @Published var showAGGuide: Bool = false
   @Published var refreshIntervalSeconds: Int
   @Published var lowContextThresholdPercent: Int
   @Published var monthlyBudgetUSD: Double
@@ -85,17 +69,8 @@ final class UsageStore: ObservableObject {
   private var refreshGeneration = 0
   private var lastStateFingerprint = LocalOpenCodeStateReader.stateFingerprint()
   private var lastLowContextNotifiedSessionID: String?
-  private var notchHoverExitTask: Task<Void, Never>?
-  private var widgetController: WidgetWindowController?
 
   private let languageKey = "OCQuota.language"
-  private let visibleKey = "OCQuota.widgetVisible"
-  private let onTopKey = "OCQuota.widgetAlwaysOnTop"
-  private let compactKey = "OCQuota.widgetCompact"
-  private let autoHideFullScreenKey = "OCQuota.widgetAutoHideFullScreen"
-  private let themeKey = "OCQuota.widgetTheme"
-  private let notchPromoAppliedKey = "OCQuota.v21NotchActivated"
-  private let opacityKey = "OCQuota.widgetOpacity"
   private let menuDropdownCompactKey = "OCQuota.menuDropdownCompact"
   private let menuHoverKey = "OCQuota.menuHoverToOpen"
   private let menuRingKey = "OCQuota.menuBarShowRing"
@@ -163,19 +138,6 @@ final class UsageStore: ObservableObject {
   init() {
     let defaults = UserDefaults.standard
     let savedLang = defaults.string(forKey: languageKey).flatMap(AppLanguage.init(rawValue:)) ?? .th
-    let savedVisible = defaults.object(forKey: visibleKey) != nil ? defaults.bool(forKey: visibleKey) : true
-    let savedOnTop = defaults.bool(forKey: onTopKey)
-    let savedCompact = defaults.bool(forKey: compactKey)
-    let savedAutoHideFullScreen = defaults.object(forKey: autoHideFullScreenKey) != nil ? defaults.bool(forKey: autoHideFullScreenKey) : true
-    let savedTheme: WidgetTheme
-    if !defaults.bool(forKey: notchPromoAppliedKey) {
-      defaults.set(true, forKey: notchPromoAppliedKey)
-      defaults.set(WidgetTheme.notchIsland.rawValue, forKey: themeKey)
-      savedTheme = .notchIsland
-    } else {
-      savedTheme = defaults.string(forKey: themeKey).flatMap(WidgetTheme.init(rawValue:)) ?? .notchIsland
-    }
-    let savedOpacity = defaults.object(forKey: opacityKey) != nil ? defaults.double(forKey: opacityKey) : 1.0
     let savedMenuMode = defaults.string(forKey: menuModeKey).flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .full
     let savedLowCtxNotify = defaults.object(forKey: lowCtxNotifyKey) != nil ? defaults.bool(forKey: lowCtxNotifyKey) : true
     let savedMenuHover = defaults.object(forKey: menuHoverKey) != nil ? defaults.bool(forKey: menuHoverKey) : true
@@ -185,7 +147,7 @@ final class UsageStore: ObservableObject {
     let savedLowCtxThreshold = defaults.object(forKey: lowCtxThresholdKey) != nil ? defaults.integer(forKey: lowCtxThresholdKey) : 15
     let savedBudget = defaults.double(forKey: monthlyBudgetKey)
 
-    let savedAGModel = defaults.string(forKey: agModelKey) ?? "Gemini 4 Neon"
+    let savedAGModel = defaults.string(forKey: agModelKey) ?? "Gemini 4 Hydrogen"
     let savedAGResetTs = defaults.double(forKey: agResetKey)
     let savedAGReset: Date? = savedAGResetTs > 0 ? Date(timeIntervalSince1970: savedAGResetTs) : nil
     let savedAGPct: Int? = defaults.object(forKey: agPercentKey) != nil ? defaults.integer(forKey: agPercentKey) : nil
@@ -194,12 +156,6 @@ final class UsageStore: ObservableObject {
     let savedAGNotify = defaults.object(forKey: agNotifyKey) != nil ? defaults.bool(forKey: agNotifyKey) : true
 
     self.language = savedLang
-    self.widgetVisible = savedVisible
-    self.widgetAlwaysOnTop = savedOnTop
-    self.widgetCompact = savedCompact
-    self.widgetAutoHideFullScreen = savedAutoHideFullScreen
-    self.widgetTheme = savedTheme
-    self.widgetOpacity = max(0.5, min(1.0, savedOpacity))
     self.menuDropdownCompact = defaults.bool(forKey: menuDropdownCompactKey)
     self.menuHoverToOpen = savedMenuHover
     self.menuBarShowRing = savedMenuRing
@@ -246,26 +202,18 @@ final class UsageStore: ObservableObject {
       isResetDue: initialAGStatus.isResetDue
     )
 
-    let controller = WidgetWindowController(store: self)
-    self.widgetController = controller
-
-    DispatchQueue.main.async { [weak self] in
-      self?.widgetController?.sync()
-    }
-
     startEventStream()
     refresh(force: true)
     checkForUpdatesIfNeeded()
 
     // Poll local OpenCode Desktop/CLI model files every 2 seconds for instant model-switch updates,
-    // tick the Antigravity reset countdown, check full-screen auto-hide, and perform periodic fallback refresh.
+    // tick the Antigravity reset countdown, and perform periodic fallback refresh.
     Task { [weak self] in
       var tick = 0
       while let self {
         try? await Task.sleep(for: .seconds(2))
         tick += 1
         self.evaluateAntigravityStatus()
-        self.widgetController?.refreshFullScreenVisibility()
         let fp = LocalOpenCodeStateReader.stateFingerprint()
         let maxTicks = max(5, self.refreshIntervalSeconds / 2)
         if fp != self.lastStateFingerprint {
@@ -330,7 +278,6 @@ final class UsageStore: ObservableObject {
         lastResponseDuration = elapsed
         liveResponseElapsed = elapsed
         responseStartedAt = nil
-        // Refresh immediately to capture output tokens for tok/s calculation
         refresh(force: true)
       }
     }
@@ -432,7 +379,6 @@ final class UsageStore: ObservableObject {
     agPickerDate = target
     UserDefaults.standard.set(target.timeIntervalSince1970, forKey: agResetKey)
     evaluateAntigravityStatus()
-    widgetController?.applySettings()
   }
 
   func applyAntigravityPickerTime() {
@@ -447,20 +393,17 @@ final class UsageStore: ObservableObject {
     agPickerDate = target
     UserDefaults.standard.set(target.timeIntervalSince1970, forKey: agResetKey)
     evaluateAntigravityStatus()
-    widgetController?.applySettings()
   }
 
   func resetAntigravityToAuto() {
     agManualResetAt = nil
     UserDefaults.standard.removeObject(forKey: agResetKey)
     evaluateAntigravityStatus()
-    widgetController?.applySettings()
   }
 
   func setAntigravityModel(_ model: String) {
     agSelectedModel = model
     UserDefaults.standard.set(model, forKey: agModelKey)
-    widgetController?.applySettings()
   }
 
   func setAntigravityManualPercent(_ pct: Int?) {
@@ -476,14 +419,12 @@ final class UsageStore: ObservableObject {
       UserDefaults.standard.removeObject(forKey: agCalTurnsKey)
     }
     evaluateAntigravityStatus()
-    widgetController?.applySettings()
   }
 
   func setAntigravityQuotaReferenceTurns(_ turns: Int) {
     agQuotaReferenceTurns = max(10, turns)
     UserDefaults.standard.set(agQuotaReferenceTurns, forKey: agRefTurnsKey)
     evaluateAntigravityStatus()
-    widgetController?.applySettings()
   }
 
   func toggleCompactAGDetail() {
@@ -495,9 +436,20 @@ final class UsageStore: ObservableObject {
 
   func openAntigravityTabInFullView() {
     compactShowAGDetail = false
-    selectedTab = .otherTools
+    showAGGuide = false
     showSettings = false
+    selectedTab = .otherTools
     setMenuDropdownCompact(false)
+  }
+
+  func toggleAGGuide() {
+    showAGGuide.toggle()
+    if showAGGuide {
+      showSettings = false
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.onMenuDropdownSizeChanged?()
+    }
   }
 
   func persistAntigravityNotify(_ enabled: Bool) {
@@ -654,47 +606,7 @@ final class UsageStore: ObservableObject {
     )
   }
 
-  // MARK: - Widget & Menu Bar Settings
-
-  func setWidgetVisible(_ visible: Bool) {
-    widgetVisible = visible
-    UserDefaults.standard.set(visible, forKey: visibleKey)
-    widgetController?.sync()
-  }
-
-  func toggleWidgetVisible() {
-    setWidgetVisible(!widgetVisible)
-  }
-
-  func toggleWidgetAlwaysOnTop() {
-    setWidgetAlwaysOnTop(!widgetAlwaysOnTop)
-  }
-
-  func setWidgetAlwaysOnTop(_ onTop: Bool) {
-    widgetAlwaysOnTop = onTop
-    UserDefaults.standard.set(onTop, forKey: onTopKey)
-    if !widgetVisible {
-      setWidgetVisible(true)
-    } else {
-      widgetController?.applySettings()
-    }
-  }
-
-  func toggleWidgetCompact() {
-    setWidgetCompact(!widgetCompact)
-  }
-
-  func setWidgetCompact(_ compact: Bool) {
-    widgetCompact = compact
-    UserDefaults.standard.set(compact, forKey: compactKey)
-    DispatchQueue.main.async { [weak self] in
-      self?.widgetController?.applySettings()
-    }
-  }
-
-  func resetWidgetPosition() {
-    widgetController?.resetPosition()
-  }
+  // MARK: - Menu Bar Settings
 
   func toggleMenuDropdownCompact() {
     setMenuDropdownCompact(!menuDropdownCompact)
@@ -710,6 +622,9 @@ final class UsageStore: ObservableObject {
 
   func toggleSettings() {
     showSettings.toggle()
+    if showSettings {
+      showAGGuide = false
+    }
     DispatchQueue.main.async { [weak self] in
       self?.onMenuDropdownSizeChanged?()
     }
@@ -729,12 +644,6 @@ final class UsageStore: ObservableObject {
     globalHotkeyEnabled = enabled
     UserDefaults.standard.set(enabled, forKey: globalHotkeyKey)
     onGlobalHotkeyEnabledChanged?(enabled)
-  }
-
-  func setWidgetAutoHideFullScreen(_ enabled: Bool) {
-    widgetAutoHideFullScreen = enabled
-    UserDefaults.standard.set(enabled, forKey: autoHideFullScreenKey)
-    widgetController?.refreshFullScreenVisibility()
   }
 
   func setPopoverTheme(_ theme: PopoverGlassTheme) {
@@ -766,11 +675,6 @@ final class UsageStore: ObservableObject {
     setGlobalHotkeyEnabled(true)
     setMenuDropdownCompact(false)
     setRefreshInterval(20)
-    setWidgetTheme(.notchIsland)
-    setWidgetOpacity(1.0)
-    setWidgetAlwaysOnTop(false)
-    setWidgetCompact(false)
-    setWidgetAutoHideFullScreen(true)
     setNotifyLowContext(true)
     setLowContextThreshold(15)
     setMonthlyBudgetUSD(0)
@@ -778,63 +682,6 @@ final class UsageStore: ObservableObject {
     setAntigravityManualPercent(nil)
     persistAntigravityNotify(true)
     agNotifyOnReset = true
-    resetWidgetPosition()
-  }
-
-  func setWidgetTheme(_ theme: WidgetTheme) {
-    notchHoverExitTask?.cancel()
-    notchExpanded = false
-    notchPinnedOpen = false
-    widgetHovered = false
-    widgetTheme = theme
-    UserDefaults.standard.set(theme.rawValue, forKey: themeKey)
-    if !widgetVisible {
-      setWidgetVisible(true)
-    } else {
-      DispatchQueue.main.async { [weak self] in
-        self?.widgetController?.applySettings()
-      }
-    }
-  }
-
-  func setWidgetHovered(_ hovering: Bool) {
-    widgetHovered = hovering
-  }
-
-  func handleNotchHover(_ hovering: Bool) {
-    notchHoverExitTask?.cancel()
-    if hovering {
-      if !notchExpanded {
-        widgetController?.setNotchExpanded(true)
-      }
-    } else if !notchPinnedOpen {
-      notchHoverExitTask = Task { [weak self] in
-        try? await Task.sleep(for: .milliseconds(260))
-        guard let self, !Task.isCancelled, !self.notchPinnedOpen else { return }
-        self.widgetController?.setNotchExpanded(false)
-      }
-    }
-  }
-
-  func toggleNotchPin() {
-    notchHoverExitTask?.cancel()
-    if notchPinnedOpen {
-      notchPinnedOpen = false
-      widgetController?.setNotchExpanded(false)
-    } else {
-      notchPinnedOpen = true
-      widgetController?.setNotchExpanded(true)
-    }
-  }
-
-  func cycleWidgetTheme() {
-    setWidgetTheme(widgetTheme.next())
-  }
-
-  func setWidgetOpacity(_ opacity: Double) {
-    widgetOpacity = max(0.5, min(1.0, opacity))
-    UserDefaults.standard.set(widgetOpacity, forKey: opacityKey)
-    widgetController?.applySettings()
   }
 
   func setMenuBarDisplayMode(_ mode: MenuBarDisplayMode) {
@@ -884,7 +731,6 @@ final class UsageStore: ObservableObject {
       guard let self, self.refreshGeneration == gen else { return }
       let prevOutput = (self.snapshot.lastTokens?.output ?? 0) + (self.snapshot.lastTokens?.reasoning ?? 0)
       self.snapshot = loaded
-      // Sync live response timer fallback from session status & compute tok/s
       if loaded.sessionStatus == .active && !self.isAIResponding {
         self.handleAIActivityTransition(isBusy: true)
       } else if loaded.sessionStatus != .active && self.isAIResponding {
@@ -900,9 +746,6 @@ final class UsageStore: ObservableObject {
       self.checkLowContextAlert(loaded)
       self.checkMonthlyBudgetAlert(loaded)
       self.isRefreshing = false
-      if self.widgetTheme != .notchIsland {
-        self.widgetController?.applySettings()
-      }
     }
   }
 }
