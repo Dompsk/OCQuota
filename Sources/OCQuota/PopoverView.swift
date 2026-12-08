@@ -8,7 +8,7 @@ struct QuotaPopoverView: View {
   private var snap: UsageSnapshot { store.snapshot }
 
   var body: some View {
-    let isCompactNow = store.menuDropdownCompact && !store.showSettings && !store.showAGGuide
+    let isCompactNow = store.menuDropdownCompact && !store.showSettings && !store.isGuideOpen
     VStack(alignment: .leading, spacing: isCompactNow ? 9 : 11) {
       headerSection
 
@@ -21,6 +21,12 @@ struct QuotaPopoverView: View {
       } else if store.showAGGuide {
         ScrollView(.vertical, showsIndicators: false) {
           AntigravityGuideView(store: store)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 416)
+      } else if store.showOCGuide {
+        ScrollView(.vertical, showsIndicators: false) {
+          OpenCodeModelGuideView(store: store)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: 416)
@@ -40,8 +46,6 @@ struct QuotaPopoverView: View {
               openCodeTabContent
             case .providers:
               providersTabContent
-            case .otherTools:
-              otherToolsTabContent
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -199,138 +203,21 @@ struct QuotaPopoverView: View {
             .monospacedDigit()
         }
         Spacer(minLength: 4)
-        Button {
-          withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
-            store.toggleCompactAGDetail()
-          }
-        } label: {
-          HStack(spacing: 4) {
-            Image(systemName: "sparkles")
-              .font(.system(size: 9.5, weight: .semibold))
-            Text("AG \(store.agPercentDisplayShort)")
-              .font(.caption2.weight(.semibold))
-              .monospacedDigit()
-            Image(systemName: store.compactShowAGDetail ? "chevron.up" : "chevron.down")
-              .font(.system(size: 8, weight: .semibold))
-          }
-          .foregroundStyle(
-            store.compactShowAGDetail
-              ? .white
-              : (store.popoverTheme == .blackGlass ? Color.white.opacity(0.84) : .indigo)
-          )
-          .padding(.horizontal, 8)
-          .padding(.vertical, 3)
-          .background(
-            store.compactShowAGDetail
-              ? Color.white.opacity(0.18)
-              : Color.white.opacity(0.08),
-            in: Capsule()
-          )
-          .overlay(
-            Capsule().strokeBorder(Color.white.opacity(store.compactShowAGDetail ? 0.28 : 0.14), lineWidth: 0.7)
-          )
-        }
-        .buttonStyle(BouncyButtonStyle())
-        .focusEffectDisabled()
-        .help(store.t("กดเพื่อดู/ตั้งค่าโควต้า Antigravity แบบย่อ", "Toggle Antigravity quick quota drawer"))
       }
       .padding(.horizontal, 2)
-
-      if store.compactShowAGDetail {
-        compactAntigravityDrawer
-          .transition(.opacity.combined(with: .move(edge: .top)))
-      }
     }
-  }
-
-  private var compactAntigravityDrawer: some View {
-    let ag = snap.antigravityActivity
-    let status = store.agStatus
-    let est = store.agQuotaEstimate
-    let isBlack = store.popoverTheme == .blackGlass
-    let accent: Color = status.isResetDue
-      ? (isBlack ? .white : .green)
-      : quotaColor(remainingPercent: est.percent, limited: est.percent == 0)
-
-    return VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 6) {
-        Label("Antigravity · \(store.agSelectedModel)", systemImage: "sparkles")
-          .font(.caption2.weight(.semibold))
-          .lineLimit(1)
-        Spacer()
-        Text(store.agPercentDisplayShort)
-          .font(.caption.bold())
-          .foregroundStyle(accent)
-          .monospacedDigit()
-      }
-
-      progressBar(ratio: Double(est.percent) / 100.0, tint: accent)
-
-      HStack(spacing: 6) {
-        Text("↻ \(status.resetText)")
-          .font(.system(size: 10))
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-          .monospacedDigit()
-        Spacer(minLength: 4)
-        Text("\(ag.turnsInWindow)/\(est.referenceTurns) \(store.t("รอบ", "turns"))")
-          .font(.system(size: 9.5))
-          .foregroundStyle(.secondary)
-          .monospacedDigit()
-      }
-
-      HStack(spacing: 6) {
-        Button(store.t("เริ่ม 5 ชม.", "Start 5h")) {
-          store.startAntigravity5hWindow()
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.mini)
-
-        Menu {
-          Button(store.t("อัตโนมัติ (~\(est.percent)%)", "Auto (~\(est.percent)%)")) {
-            store.setAntigravityManualPercent(nil)
-          }
-          Divider()
-          ForEach([100, 75, 50, 25, 10, 0], id: \.self) { pct in
-            Button("Calibrate \(pct)%") { store.setAntigravityManualPercent(pct) }
-          }
-        } label: {
-          Text(store.t("Calibrate %", "Calibrate %"))
-            .font(.caption2.weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 5))
-        }
-        .menuStyle(.borderlessButton)
-
-        Spacer()
-
-        Button(store.t("คู่มือ", "Guide")) {
-          store.toggleAGGuide()
-        }
-        .buttonStyle(.link)
-        .font(.caption2)
-
-        Button(store.t("เปิดเต็ม ↗", "Full ↗")) {
-          store.openAntigravityTabInFullView()
-        }
-        .buttonStyle(.link)
-        .font(.caption2)
-      }
-    }
-    .padding(10)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(glassSurfaceBackground(cornerRadius: 12))
   }
 
   // MARK: - Header
 
   private var headerSection: some View {
     HStack(alignment: .center, spacing: 7) {
-      if store.showSettings || store.showAGGuide {
+      if store.showSettings || store.isGuideOpen {
         Button {
           if store.showSettings {
             store.toggleSettings()
+          } else if store.showOCGuide {
+            store.toggleOCGuide()
           } else {
             store.toggleAGGuide()
           }
@@ -349,7 +236,11 @@ struct QuotaPopoverView: View {
         .buttonStyle(BouncyButtonStyle())
         .focusEffectDisabled()
 
-        Text(store.showSettings ? store.t("ตั้งค่า", "Settings") : store.t("คู่มือ Antigravity", "Antigravity Guide"))
+        Text(
+          store.showSettings
+            ? store.t("ตั้งค่า", "Settings")
+            : (store.showOCGuide ? store.t("คู่มือโมเดล OpenCode", "OpenCode Model Guide") : store.t("คู่มือ Antigravity", "Antigravity Guide"))
+        )
           .font(.system(size: 14, weight: .bold, design: .rounded))
       } else {
         Text("OCQuota")
@@ -364,7 +255,7 @@ struct QuotaPopoverView: View {
           .foregroundStyle(.orange)
           .help(store.t("ปักเปิดค้างอยู่ (คลิกที่แถบเมนูหรือนอกหน้าต่างเพื่อปิด)", "Pinned open (click menu bar or outside to close)"))
       }
-      if !store.showSettings && !store.showAGGuide {
+      if !store.showSettings && !store.isGuideOpen {
         if store.isRefreshing {
           ProgressView()
             .controlSize(.small)
@@ -464,18 +355,26 @@ struct QuotaPopoverView: View {
   }
 
   private func errorCard(_ message: String) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Label(store.t("ไม่สามารถดึงข้อมูลจาก OpenCode ได้", "Cannot reach OpenCode"), systemImage: "exclamationmark.triangle.fill")
+    VStack(alignment: .leading, spacing: 5) {
+      Label(store.t("เชื่อมต่อ OpenCode ยังไม่ได้", "Cannot reach OpenCode"), systemImage: "exclamationmark.triangle.fill")
         .font(.caption.weight(.semibold))
         .foregroundStyle(.red)
+      Text(store.t(
+        "เปิดแอป OpenCode หรือรัน `opencode` ใน Terminal แล้วกด Refresh",
+        "Launch OpenCode Desktop or run `opencode` in Terminal, then click Refresh."
+      ))
+      .font(.caption2)
+      .foregroundStyle(.primary.opacity(0.82))
+      .fixedSize(horizontal: false, vertical: true)
       Text(message)
-        .font(.caption2)
+        .font(.system(size: 9.5))
         .foregroundStyle(.secondary)
+        .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(10)
-    .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
   }
 
   // MARK: - Tab 1: OpenCode
@@ -970,259 +869,21 @@ struct QuotaPopoverView: View {
     }
   }
 
-  // MARK: - Tab 3: Other AI Tools on Mac
-
-  private var otherToolsTabContent: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      antigravityTrackerCard
-
-      let remainingTools = snap.externalTools.filter { $0.id != "antigravity" }
-      if remainingTools.isEmpty && !snap.antigravityActivity.isInstalled && !snap.antigravityActivity.isRunning {
-        Text(store.t("ไม่พบแอป AI อื่นที่ติดตั้งในเครื่อง", "No other AI tools detected on this Mac"))
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .padding(10)
-      } else {
-        ForEach(remainingTools) { tool in
-          VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center) {
-              Text(tool.name)
-                .font(.subheadline.weight(.semibold))
-              Spacer()
-              smallBadge(tool.statusBadge, active: tool.isRunning)
-            }
-
-            Text(tool.detail)
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-
-            if let urlStr = tool.dashboardURL {
-              HStack {
-                Spacer()
-                Button("\(tool.dashboardLabel ?? store.t("เปิดหน้าเว็บ", "Open Web")) ↗") {
-                  openURL(urlStr)
-                }
-                .buttonStyle(.link)
-                .font(.caption2)
-              }
-            }
-          }
-          .padding(10)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(glassSurfaceBackground(cornerRadius: 12))
-        }
-      }
-    }
-  }
-
-  private var antigravityTrackerCard: some View {
-    let ag = snap.antigravityActivity
-    let status = store.agStatus
-    let est = store.agQuotaEstimate
-    let isBlack = store.popoverTheme == .blackGlass
-    let accent: Color = status.isResetDue
-      ? (isBlack ? .white : .green)
-      : (status.resetAt != nil ? (isBlack ? Color.white.opacity(0.85) : .indigo) : .secondary)
-
-    return VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .center) {
-        Text("Antigravity")
-          .font(.subheadline.weight(.semibold))
-        smallBadge(
-          ag.isRunning
-            ? store.t("กำลังเปิดอยู่", "Running")
-            : (ag.isInstalled ? store.t("ติดตั้งแล้ว", "Installed") : store.t("ไม่พบแอป", "Not found")),
-          active: ag.isRunning
-        )
-        Spacer()
-        Button(store.t("คู่มือโมเดล", "Guide")) {
-          store.toggleAGGuide()
-        }
-        .buttonStyle(.link)
-        .font(.caption2)
-        if ag.isInstalled {
-          Button(store.t("เปิดแอป ↗", "Open ↗")) {
-            store.openAntigravityApp()
-          }
-          .buttonStyle(.link)
-          .font(.caption2)
-        }
-      }
-
-      HStack(spacing: 8) {
-        Menu {
-          ForEach(UsageStore.antigravityModelOptions, id: \.self) { model in
-            Button {
-              store.setAntigravityModel(model)
-            } label: {
-              if store.agSelectedModel == model {
-                Label(model, systemImage: "checkmark")
-              } else {
-                Text(model)
-              }
-            }
-          }
-        } label: {
-          HStack(spacing: 4) {
-            Image(systemName: "sparkles")
-              .font(.caption2)
-              .foregroundStyle(isBlack ? Color.white.opacity(0.75) : .indigo)
-            Text(store.agSelectedModel)
-              .font(.caption2.weight(.medium))
-              .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-              .font(.system(size: 8))
-              .foregroundStyle(.secondary)
-          }
-          .padding(.horizontal, 7)
-          .padding(.vertical, 3)
-          .background((isBlack ? Color.white : Color.indigo).opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-        }
-        .menuStyle(.borderlessButton)
-
-        Spacer()
-
-        Menu {
-          Button(store.t("คำนวณอัตโนมัติ (Auto)", "Auto-estimate from logs")) {
-            store.setAntigravityManualPercent(nil)
-          }
-          Divider()
-          ForEach([100, 75, 50, 25, 10, 0], id: \.self) { pct in
-            Button(store.t("Calibrate เป็น \(pct)%", "Calibrate to \(pct)%")) {
-              store.setAntigravityManualPercent(pct)
-            }
-          }
-          Divider()
-          ForEach(UsageStore.agQuotaReferencePresets, id: \.self) { ref in
-            Button {
-              store.setAntigravityQuotaReferenceTurns(ref)
-            } label: {
-              let txt = store.t("เกณฑ์โควต้า: \(ref) รอบ / 5 ชม.", "Quota ref: \(ref) turns / 5h")
-              if store.agQuotaReferenceTurns == ref {
-                Label(txt, systemImage: "checkmark")
-              } else {
-                Text(txt)
-              }
-            }
-          }
-        } label: {
-          HStack(spacing: 3) {
-            Text(
-              est.isCalibrated
-                ? store.t("เหลือ \(store.agPercentDisplayShort)", "\(store.agPercentDisplayShort) left")
-                : store.t("อัตโนมัติ \(store.agPercentDisplayShort)", "Auto \(store.agPercentDisplayShort)")
-            )
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(quotaColor(remainingPercent: est.percent, limited: est.percent == 0))
-            .monospacedDigit()
-            Image(systemName: "chevron.down")
-              .font(.system(size: 8))
-              .foregroundStyle(.secondary)
-          }
-          .padding(.horizontal, 7)
-          .padding(.vertical, 3)
-          .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-        }
-        .menuStyle(.borderlessButton)
-      }
-
-      VStack(alignment: .leading, spacing: 5) {
-        HStack {
-          Text(status.source.label)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-          Spacer()
-          if ag.turnsInWindow > 0 || ag.sessionsInWindow > 0 {
-            Text(
-              store.t(
-                "\(ag.turnsInWindow)/\(est.referenceTurns) รอบ · \(ag.sessionsInWindow) แชท",
-                "\(ag.turnsInWindow)/\(est.referenceTurns) turns · \(ag.sessionsInWindow) chats"
-              )
-            )
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
-          }
-        }
-
-        HStack(spacing: 5) {
-          Image(systemName: status.isResetDue ? "checkmark.circle.fill" : "clock.arrow.circlepath")
-            .font(.caption)
-            .foregroundStyle(accent)
-          Text(status.resetText)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(status.isResetDue ? (isBlack ? .white : .green) : .primary)
-            .monospacedDigit()
-            .fixedSize(horizontal: false, vertical: true)
-        }
-
-        progressBar(
-          ratio: Double(est.percent) / 100.0,
-          tint: quotaColor(remainingPercent: est.percent, limited: est.percent == 0)
-        )
-      }
-
-      HStack(spacing: 6) {
-        Button(store.t("เริ่ม 5 ชม.", "Start 5h")) {
-          store.startAntigravity5hWindow()
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.mini)
-
-        DatePicker("", selection: $store.agPickerDate, displayedComponents: [.hourAndMinute])
-          .labelsHidden()
-          .datePickerStyle(.compact)
-          .controlSize(.mini)
-          .frame(width: 68)
-
-        Button(store.t("ตั้งเวลา", "Set")) {
-          store.applyAntigravityPickerTime()
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.mini)
-
-        if store.agManualResetAt != nil {
-          Button(store.t("ออโต้", "Auto")) {
-            store.resetAntigravityToAuto()
-          }
-          .buttonStyle(.plain)
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-        }
-      }
-
-      Toggle(isOn: $store.agNotifyOnReset) {
-        Text(store.t("แจ้งเตือนเมื่อถึงเวลารีเซ็ต", "Notify when reset is due"))
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-      }
-      .toggleStyle(.checkbox)
-      .controlSize(.mini)
-      .onChange(of: store.agNotifyOnReset) { _, newValue in
-        store.persistAntigravityNotify(newValue)
-      }
-    }
-    .padding(10)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(glassSurfaceBackground(cornerRadius: 12))
-  }
-
   // MARK: - Footer
 
   private var footerSection: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 5) {
       Button {
         store.refresh(force: true, forceModels: true)
       } label: {
-        HStack(spacing: 4) {
+        HStack(spacing: 3.5) {
           Image(systemName: "arrow.clockwise")
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 9.5, weight: .semibold))
           Text("Refresh")
-            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .font(.system(size: 10.5, weight: .medium, design: .rounded))
         }
         .fixedSize()
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(glassPillBackground)
       }
@@ -1231,22 +892,39 @@ struct QuotaPopoverView: View {
       .disabled(store.isRefreshing)
       .keyboardShortcut("r")
 
-      Button {
-        store.toggleAGGuide()
-      } label: {
-        HStack(spacing: 4) {
-          Image(systemName: store.showAGGuide ? "book.fill" : "book.closed")
-            .font(.system(size: 10, weight: .semibold))
-          Text(store.t("คู่มือ AG", "AG Guide"))
-            .font(.system(size: 11, weight: .medium, design: .rounded))
+      Menu {
+        Button {
+          store.toggleAGGuide()
+        } label: {
+          if store.showAGGuide {
+            Label(store.t("คู่มือ Antigravity", "Antigravity Guide"), systemImage: "checkmark")
+          } else {
+            Text(store.t("คู่มือ Antigravity", "Antigravity Guide"))
+          }
         }
-        .foregroundStyle(store.showAGGuide ? .white : .primary)
+        Button {
+          store.toggleOCGuide()
+        } label: {
+          if store.showOCGuide {
+            Label(store.t("คู่มือ OpenCode", "OpenCode Guide"), systemImage: "checkmark")
+          } else {
+            Text(store.t("คู่มือ OpenCode", "OpenCode Guide"))
+          }
+        }
+      } label: {
+        HStack(spacing: 3.5) {
+          Image(systemName: store.isGuideOpen ? "book.fill" : "book.closed")
+            .font(.system(size: 9.5, weight: .semibold))
+          Text(store.t("คู่มือ", "Guides"))
+            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+        }
+        .foregroundStyle(store.isGuideOpen ? .white : .primary)
         .fixedSize()
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(
           Group {
-            if store.showAGGuide {
+            if store.isGuideOpen {
               Capsule()
                 .fill(Color.white.opacity(0.20))
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.30), lineWidth: 0.75))
@@ -1256,9 +934,10 @@ struct QuotaPopoverView: View {
           }
         )
       }
-      .buttonStyle(BouncyButtonStyle())
+      .menuStyle(.borderlessButton)
+      .fixedSize()
       .focusEffectDisabled()
-      .help(store.t("เปิดคู่มือเปรียบเทียบโมเดล Antigravity", "Open Antigravity Model Guide"))
+      .help(store.t("เปิดคู่มือโมเดล Antigravity / OpenCode", "Open Antigravity / OpenCode Model Guides"))
 
       Menu {
         Button("OpenCode Console") { openURL(snap.consoleURL) }
@@ -1278,14 +957,14 @@ struct QuotaPopoverView: View {
           store.restartApp()
         }
       } label: {
-        HStack(spacing: 4) {
+        HStack(spacing: 3.5) {
           Image(systemName: "safari")
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 9.5, weight: .semibold))
           Text("Consoles")
-            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .font(.system(size: 10.5, weight: .medium, design: .rounded))
         }
         .fixedSize()
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(glassPillBackground)
       }

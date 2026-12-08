@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-release:
-    name: Build & Publish macOS App (.zip)
+    name: Build & Publish Universal macOS App (.zip)
     runs-on: macos-15
 
     steps:
@@ -20,20 +20,20 @@ jobs:
       - name: Run unit tests
         run: swift run OCQuotaTests
 
-      - name: Build release binary
-        run: swift build -c release
+      - name: Build Universal Release Binary (arm64 + x86_64)
+        run: swift build -c release --arch arm64 --arch x86_64
 
       - name: Generate App Icon (.icns)
         run: swift scripts/generate_icon.swift Resources/AppIcon.icns
 
-      - name: Package OCQuota.app and zip
+      - name: Package, Ad-Hoc Sign & Zip OCQuota.app
         env:
           TAG: ${{ github.ref_name }}
         run: |
           VERSION="${TAG#v}"
           APP="dist/OCQuota.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp .build/release/OCQuota "$APP/Contents/MacOS/OCQuota"
+          cp .build/apple/Products/Release/OCQuota "$APP/Contents/MacOS/OCQuota"
           chmod +x "$APP/Contents/MacOS/OCQuota"
           cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
@@ -55,7 +55,7 @@ jobs:
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleVersion</key>
-            <string>25</string>
+            <string>26</string>
             <key>CFBundleShortVersionString</key>
             <string>${VERSION}</string>
             <key>LSMinimumSystemVersion</key>
@@ -66,11 +66,13 @@ jobs:
           </plist>
           PLIST
 
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/OCQuota-${TAG}-macos.zip"
-          ls -lh "dist/OCQuota-${TAG}-macos.zip"
+          codesign --force --deep --sign - "$APP"
+          lipo -info "$APP/Contents/MacOS/OCQuota"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/OCQuota-${TAG}-macos-universal.zip"
+          ls -lh "dist/OCQuota-${TAG}-macos-universal.zip"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/OCQuota-*-macos.zip
+          files: dist/OCQuota-*-macos-*.zip
           generate_release_notes: true

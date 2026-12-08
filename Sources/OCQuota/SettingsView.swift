@@ -174,16 +174,6 @@ struct SettingsContentView: View {
           }
         }
 
-        Toggle(isOn: $store.agNotifyOnReset) {
-          Text(store.t("แจ้งเตือนเมื่อ Antigravity ครบเวลารีเซ็ต", "Antigravity reset alert"))
-            .font(.caption)
-        }
-        .toggleStyle(.switch)
-        .controlSize(.mini)
-        .onChange(of: store.agNotifyOnReset) { _, newValue in
-          store.persistAntigravityNotify(newValue)
-        }
-
         Divider().opacity(0.35)
 
         HStack {

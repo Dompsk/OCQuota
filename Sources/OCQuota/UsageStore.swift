@@ -9,7 +9,7 @@ final class UsageStore: ObservableObject {
   static let antigravityModelOptions = AntigravityModelGuideItem.allModels.map(\.name)
   static let budgetPresetOptions: [Double] = [0, 10, 20, 50, 100, 200]
   static let agQuotaReferencePresets: [Int] = [40, 80, 150, 300]
-  static let appVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.2.0"
+  static let appVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.3.0"
 
   @Published private(set) var snapshot: UsageSnapshot
   @Published private(set) var isRefreshing: Bool = false
@@ -30,6 +30,11 @@ final class UsageStore: ObservableObject {
   @Published var popoverTheme: PopoverGlassTheme
   @Published var showSettings: Bool = false
   @Published var showAGGuide: Bool = false
+  @Published var showOCGuide: Bool = false
+  @Published var ocGuideGroup: OpenCodeModelGuideItem.Group = .go
+  @Published var ocExpandedModelID: String? = nil
+  @Published var ocCopiedModelID: String? = nil
+  var isGuideOpen: Bool { showAGGuide || showOCGuide }
   @Published var refreshIntervalSeconds: Int
   @Published var lowContextThresholdPercent: Int
   @Published var monthlyBudgetUSD: Double
@@ -63,7 +68,11 @@ final class UsageStore: ObservableObject {
   @Published private(set) var agStatus: AntigravityStatusSummary
   @Published private(set) var agQuotaEstimate: AntigravityQuotaEstimate
 
-  private let loader = UsageLoader()
+  /// Skip unused external-tool & Antigravity filesystem scans at runtime to keep refreshes fast and battery-friendly.
+  private let loader = UsageLoader(
+    toolScanner: { _ in [] },
+    antigravityScanner: { _ in AntigravityActivityInfo() }
+  )
   private var eventWatcher: OpenCodeEventWatcher?
   private var responseStartedAt: Date?
   private var responseTickTask: Task<Void, Never>?
@@ -113,34 +122,26 @@ final class UsageStore: ObservableObject {
   }
 
   var menuBarTitle: String {
-    if snapshot.errorMessage != nil || snapshot.limit <= 0 {
-      return snapshot.title
+    if snapshot.errorMessage != nil {
+      return "!"
+    }
+    if snapshot.limit <= 0 {
+      return menuBarDisplayMode == .percentOnly ? "—" : snapshot.title
     }
     switch menuBarDisplayMode {
-    case .full:
-      return snapshot.title
+    case .percentOnly:
+      return "\(snapshot.remainingPercent)%"
     case .compact:
       return "OC \(snapshot.remainingPercent)%"
-    case .withAntigravity:
-      let agSuffix: String
-      if agStatus.isResetDue {
-        agSuffix = " · AG ✓"
-      } else if let resetAt = agStatus.resetAt {
-        let secs = max(0, Int(resetAt.timeIntervalSinceNow))
-        let hrs = secs / 3600
-        let mins = (secs % 3600) / 60
-        agSuffix = hrs > 0 ? " · AG \(hrs)h" : " · AG \(max(1, mins))m"
-      } else {
-        agSuffix = ""
-      }
-      return "OC \(snapshot.remainingPercent)%\(agSuffix)"
+    case .full:
+      return snapshot.title
     }
   }
 
   init() {
     let defaults = UserDefaults.standard
-    let savedLang = defaults.string(forKey: languageKey).flatMap(AppLanguage.init(rawValue:)) ?? .th
-    let savedMenuMode = defaults.string(forKey: menuModeKey).flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .full
+    let savedLang = defaults.string(forKey: languageKey).flatMap(AppLanguage.init(rawValue:)) ?? .systemDefault
+    let savedMenuMode = defaults.string(forKey: menuModeKey).flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .percentOnly
     let savedLowCtxNotify = defaults.object(forKey: lowCtxNotifyKey) != nil ? defaults.bool(forKey: lowCtxNotifyKey) : true
     let savedMenuHover = defaults.object(forKey: menuHoverKey) != nil ? defaults.bool(forKey: menuHoverKey) : true
     let savedMenuRing = defaults.object(forKey: menuRingKey) != nil ? defaults.bool(forKey: menuRingKey) : true
@@ -432,24 +433,25 @@ final class UsageStore: ObservableObject {
   }
 
   func toggleCompactAGDetail() {
-    compactShowAGDetail.toggle()
-    DispatchQueue.main.async { [weak self] in
-      self?.onMenuDropdownSizeChanged?()
-    }
-  }
-
-  func openAntigravityTabInFullView() {
     compactShowAGDetail = false
-    showAGGuide = false
-    showSettings = false
-    selectedTab = .otherTools
-    setMenuDropdownCompact(false)
   }
 
   func toggleAGGuide() {
     showAGGuide.toggle()
     if showAGGuide {
       showSettings = false
+      showOCGuide = false
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.onMenuDropdownSizeChanged?()
+    }
+  }
+
+  func toggleOCGuide() {
+    showOCGuide.toggle()
+    if showOCGuide {
+      showSettings = false
+      showAGGuide = false
     }
     DispatchQueue.main.async { [weak self] in
       self?.onMenuDropdownSizeChanged?()
@@ -628,6 +630,7 @@ final class UsageStore: ObservableObject {
     showSettings.toggle()
     if showSettings {
       showAGGuide = false
+      showOCGuide = false
     }
     DispatchQueue.main.async { [weak self] in
       self?.onMenuDropdownSizeChanged?()
@@ -679,9 +682,9 @@ final class UsageStore: ObservableObject {
   }
 
   func resetAllSettings() {
-    setLanguage(.th)
+    setLanguage(.systemDefault)
     setPopoverTheme(.blackGlass)
-    setMenuBarDisplayMode(.full)
+    setMenuBarDisplayMode(.percentOnly)
     setMenuHoverToOpen(true)
     setMenuBarShowRing(true)
     setHideMenuBarItem(false)

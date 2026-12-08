@@ -25,6 +25,8 @@ OCQuota/
     │   ├── MenuBarController.swift     # Status item mini ring + hover tracking + boring.notch 2-stage liquid unfurl
     │   ├── PopoverView.swift           # 3-tab Obsidian Black Glass / Frosted Glass UI + Compact mode + AG drawer
     │   ├── AntigravityGuideView.swift  # คู่มือเปรียบเทียบโมเดล Antigravity & แนวทางใช้โควต้า
+    │   ├── OpenCodeModelGuideView.swift # คู่มือโมเดล OpenCode Go & โมเดลฟรี (แท็บ, คลิกดูความถนัด, คัดลอก Model ID)
+    │   ├── OpenCodeModelGuideData.swift # ข้อมูลโมเดล OpenCode Go (31) และโมเดลฟรี (11)
     │   └── SettingsView.swift          # หน้าตั้งค่าครบวงจร (ภาษา, ธีม, คีย์ลัด, งบรายเดือน, Export, อัปเดต)
     ├── OCQuotaCore/
     │   ├── Core.swift                  # โครงสร้าง token/โมเดล + ContextMath (Cache Hit %, Reset countdown)
