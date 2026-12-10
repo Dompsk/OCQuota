@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Darwin
 import SQLite3
 
 public enum UsageLoaderError: Error, CustomStringConvertible, Sendable {
@@ -84,14 +85,34 @@ public struct OpenCodeCLI: Sendable {
     process.standardOutput = stdout
     process.standardError = stderr
     try process.run()
-    let data = stdout.fileHandleForReading.readDataToEndOfFile()
-    let errorData = stderr.fileHandleForReading.readDataToEndOfFile()
+    // Read both pipes concurrently so a chatty stderr cannot fill the pipe
+    // buffer and deadlock the child; kill the child if it hangs past 10s.
+    let outSlot = LockedSlot<Data>(Data())
+    let errSlot = LockedSlot<Data>(Data())
+    let readGroup = DispatchGroup()
+    DispatchQueue.global(qos: .utility).async(group: readGroup) {
+      outSlot.set(stdout.fileHandleForReading.readDataToEndOfFile())
+    }
+    DispatchQueue.global(qos: .utility).async(group: readGroup) {
+      errSlot.set(stderr.fileHandleForReading.readDataToEndOfFile())
+    }
+    if readGroup.wait(timeout: .now() + 10) == .timedOut {
+      process.terminate()
+      // Escalate to SIGKILL if the child ignores SIGTERM (or a grandchild
+      // keeps the pipe open); never block forever waiting for readers.
+      if readGroup.wait(timeout: .now() + 2) == .timedOut {
+        kill(process.processIdentifier, SIGKILL)
+        _ = readGroup.wait(timeout: .now() + 2)
+      }
+    }
     process.waitUntilExit()
+    let data = outSlot.get()
+    let errorData = errSlot.get()
 
     guard process.terminationStatus == 0 else {
       let message = String(data: errorData, encoding: .utf8)?
         .trimmingCharacters(in: .whitespacesAndNewlines)
-      throw UsageLoaderError.failed(message?.isEmpty == false ? message! : "opencode api ล้มเหลว")
+      throw UsageLoaderError.failed(message?.isEmpty == false ? message! : "opencode api failed")
     }
     return data
   }
@@ -373,12 +394,12 @@ public enum LocalToolInspector {
     }
   }
 
-  public static func scanAntigravityActivity(now: Date = Date()) -> AntigravityActivityInfo {
+  public static func scanAntigravityActivity(now: Date = Date(), language: DisplayLanguage = .th) -> AntigravityActivityInfo {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
-    return scanAntigravityActivity(brainDir: "\(home)/.gemini/antigravity/brain", now: now)
+    return scanAntigravityActivity(brainDir: "\(home)/.gemini/antigravity/brain", now: now, language: language)
   }
 
-  public static func scanAntigravityActivity(brainDir: String, now: Date = Date()) -> AntigravityActivityInfo {
+  public static func scanAntigravityActivity(brainDir: String, now: Date = Date(), language: DisplayLanguage = .th) -> AntigravityActivityInfo {
     let fm = FileManager.default
     let runningNames = Set(
       NSWorkspace.shared.runningApplications.compactMap { $0.localizedName?.lowercased() }
@@ -387,7 +408,7 @@ public enum LocalToolInspector {
     let hasAGIDE = fm.fileExists(atPath: "/Applications/Antigravity IDE.app")
     let agRunning = runningNames.contains { $0.contains("antigravity") }
     let apps = [hasAGApp ? "App" : nil, hasAGIDE ? "IDE" : nil].compactMap { $0 }.joined(separator: " + ")
-    let summary = apps.isEmpty ? (agRunning ? "กำลังทำงานบนเครื่อง" : "ยังไม่ได้ติดตั้ง") : "Antigravity \(apps)"
+    let summary = apps.isEmpty ? (language == .th ? (agRunning ? "กำลังทำงานบนเครื่อง" : "ยังไม่ได้ติดตั้ง") : (agRunning ? "Running locally" : "Not installed")) : "Antigravity \(apps)"
 
     // Estimate rolling 5-hour window & turn count from local ~/.gemini/antigravity/brain transcripts
     let windowStart = now.addingTimeInterval(-AntigravityTracker.rollingWindowSeconds)
@@ -473,7 +494,7 @@ public enum LocalToolInspector {
     )
   }
 
-  public static func scan(openCodeVersion: String? = nil) -> [ExternalToolDisplay] {
+  public static func scan(openCodeVersion: String? = nil, language: DisplayLanguage = .th) -> [ExternalToolDisplay] {
     let fm = FileManager.default
     let home = fm.homeDirectoryForCurrentUser.path
     let runningNames = Set(
@@ -498,11 +519,11 @@ public enum LocalToolInspector {
       let badge: String
       let detail: String
       if let account = geminiAccount {
-        badge = hasGeminiOAuth ? "ล็อกอินแล้ว" : "ตั้งค่าแล้ว"
-        detail = "บัญชี: \(account) · ดูโควต้าได้ใน Google AI Studio"
+        badge = hasGeminiOAuth ? (language == .th ? "ล็อกอินแล้ว" : "Signed in") : (language == .th ? "ตั้งค่าแล้ว" : "Configured")
+        detail = language == .th ? "บัญชี: \(account) · ดูโควต้าได้ใน Google AI Studio" : "Account: \(account) · View quota in Google AI Studio"
       } else {
-        badge = "ติดตั้งแล้ว"
-        detail = "พบคำสั่ง gemini CLI แต่ยังไม่พบการล็อกอิน"
+        badge = (language == .th ? "ติดตั้งแล้ว" : "Installed")
+        detail = language == .th ? "พบคำสั่ง gemini CLI แต่ยังไม่พบการล็อกอิน" : "Found gemini CLI but not signed in"
       }
       tools.append(
         ExternalToolDisplay(
@@ -524,9 +545,9 @@ public enum LocalToolInspector {
         ExternalToolDisplay(
           id: "claude",
           name: "Claude",
-          statusBadge: claudeRunning ? "กำลังเปิดอยู่" : "ติดตั้งแล้ว",
+          statusBadge: claudeRunning ? (language == .th ? "กำลังเปิดอยู่" : "Running") : (language == .th ? "ติดตั้งแล้ว" : "Installed"),
           isRunning: claudeRunning,
-          detail: "โควต้าและรอบรีเซ็ตของ Claude ดูได้จากหน้า Usage บนเว็บ",
+          detail: language == .th ? "โควต้าและรอบรีเซ็ตของ Claude ดูได้จากหน้า Usage บนเว็บ" : "View Claude quota and reset times on the Usage page",
           dashboardURL: "https://claude.ai/settings/usage",
           dashboardLabel: "Claude Usage"
         )
@@ -544,25 +565,25 @@ public enum LocalToolInspector {
       let hasRecent = winTok > 0
       var detailParts: [String] = []
       if todayTok > 0 {
-        detailParts.append("วันนี้ \(ContextMath.compactCount(todayTok)) tokens")
+        detailParts.append(language == .th ? "วันนี้ \(ContextMath.compactCount(todayTok)) tokens" : "Today \(ContextMath.compactCount(todayTok)) tokens")
       }
       if let earliest = claudeSummary?.earliestIn5hWindow {
         let resetAt = earliest.addingTimeInterval(5 * 3600)
         if resetAt > Date() {
-          detailParts.append("รอบ 5 ชม. รีเซ็ต \(ContextMath.formatResetCountdown(until: resetAt, now: Date()))")
+          detailParts.append(language == .th ? "รอบ 5 ชม. รีเซ็ต \(ContextMath.formatResetCountdown(until: resetAt, now: Date(), language: .th))" : "5h window resets \(ContextMath.formatResetCountdown(until: resetAt, now: Date(), language: .en))")
         }
       }
       if let m = claudeSummary?.modelName {
         detailParts.append(m)
       }
       if detailParts.isEmpty {
-        detailParts.append("พร้อมใช้งาน (ยังไม่มีการใช้งานใน 24 ชม. ล่าสุด)")
+        detailParts.append(language == .th ? "พร้อมใช้งาน (ยังไม่มีการใช้งานใน 24 ชม. ล่าสุด)" : "Ready (no activity in the last 24h)")
       }
       tools.append(
         ExternalToolDisplay(
           id: "claude-code",
           name: "Claude Code",
-          statusBadge: hasRecent ? "ใช้งานใน 5 ชม." : "ติดตั้งแล้ว",
+          statusBadge: hasRecent ? (language == .th ? "ใช้งานใน 5 ชม." : "Active in last 5h") : (language == .th ? "ติดตั้งแล้ว" : "Installed"),
           isRunning: hasRecent,
           detail: detailParts.joined(separator: " · "),
           dashboardURL: "https://claude.ai/settings/usage",
@@ -582,30 +603,30 @@ public enum LocalToolInspector {
     if codexBin != nil || hasCodexApp || hasCodexDir || codexRunning {
       var detailParts: [String] = []
       if let pct = codexSummary?.rateLimitRemainingPercent {
-        detailParts.append("โควต้าเหลือ \(pct)%")
+        detailParts.append(language == .th ? "โควต้าเหลือ \(pct)%" : "Quota left \(pct)%")
       }
       if let resetAt = codexSummary?.rateLimitResetAt, resetAt > Date() {
-        detailParts.append("รีเซ็ต \(ContextMath.formatResetCountdown(until: resetAt, now: Date()))")
+        detailParts.append(language == .th ? "รีเซ็ต \(ContextMath.formatResetCountdown(until: resetAt, now: Date(), language: .th))" : "Resets \(ContextMath.formatResetCountdown(until: resetAt, now: Date(), language: .en))")
       }
       if let tok = codexSummary?.tokensToday, tok > 0 {
-        detailParts.append("วันนี้ \(ContextMath.compactCount(tok)) tokens")
+        detailParts.append(language == .th ? "วันนี้ \(ContextMath.compactCount(tok)) tokens" : "Today \(ContextMath.compactCount(tok)) tokens")
       }
       if detailParts.isEmpty {
         detailParts.append(
           fm.fileExists(atPath: "\(home)/.codex/auth.json")
-            ? "ล็อกอินแล้ว · ดูโควต้าเพิ่มเติมได้ที่ Codex Usage"
-            : "ติดตั้งแล้วในเครื่อง"
+            ? (language == .th ? "ล็อกอินแล้ว · ดูโควต้าเพิ่มเติมได้ที่ Codex Usage" : "Signed in · See Codex Usage for quota")
+            : (language == .th ? "ติดตั้งแล้วในเครื่อง" : "Installed locally")
         )
       }
       let badge: String
       if let pct = codexSummary?.rateLimitRemainingPercent {
-        badge = "เหลือ \(pct)%"
+        badge = language == .th ? "เหลือ \(pct)%" : "\(pct)% left"
       } else if codexRunning {
-        badge = "กำลังเปิดอยู่"
+        badge = (language == .th ? "กำลังเปิดอยู่" : "Running")
       } else if fm.fileExists(atPath: "\(home)/.codex/auth.json") {
-        badge = "ล็อกอินแล้ว"
+        badge = (language == .th ? "ล็อกอินแล้ว" : "Signed in")
       } else {
-        badge = "ติดตั้งแล้ว"
+        badge = (language == .th ? "ติดตั้งแล้ว" : "Installed")
       }
       tools.append(
         ExternalToolDisplay(
@@ -615,7 +636,8 @@ public enum LocalToolInspector {
           isRunning: codexRunning || (codexSummary?.tokensIn5hWindow ?? 0) > 0,
           detail: detailParts.joined(separator: " · "),
           dashboardURL: "https://chatgpt.com/codex/settings/usage",
-          dashboardLabel: "Codex Usage"
+          dashboardLabel: "Codex Usage",
+          remainingPercent: codexSummary?.rateLimitRemainingPercent
         )
       )
     }
@@ -629,9 +651,9 @@ public enum LocalToolInspector {
         ExternalToolDisplay(
           id: "antigravity",
           name: "Antigravity",
-          statusBadge: agRunning ? "กำลังเปิดอยู่" : "ติดตั้งแล้ว",
+          statusBadge: agRunning ? (language == .th ? "กำลังเปิดอยู่" : "Running") : (language == .th ? "ติดตั้งแล้ว" : "Installed"),
           isRunning: agRunning,
-          detail: apps.isEmpty ? "กำลังทำงานบนเครื่อง" : "ติดตั้ง: Antigravity \(apps)"
+          detail: language == .th ? (apps.isEmpty ? "กำลังทำงานบนเครื่อง" : "ติดตั้ง: Antigravity \(apps)") : (apps.isEmpty ? "Running locally" : "Installed: Antigravity \(apps)")
         )
       )
     }
@@ -639,12 +661,12 @@ public enum LocalToolInspector {
     let hasOCApp = fm.fileExists(atPath: "/Applications/OpenCode.app")
     let ocRunning = runningNames.contains { $0.contains("opencode") } || openCodeVersion != nil
     if hasOCApp || ocRunning {
-      let verText = openCodeVersion.map { "v\($0)" } ?? "Server พร้อมใช้งาน"
+      let verText = openCodeVersion.map { "v\($0)" } ?? (language == .th ? "Server พร้อมใช้งาน" : "Server ready")
       tools.append(
         ExternalToolDisplay(
           id: "opencode-app",
           name: "OpenCode",
-          statusBadge: ocRunning ? "กำลังทำงาน" : "ติดตั้งแล้ว",
+          statusBadge: ocRunning ? (language == .th ? "กำลังทำงาน" : "Running") : (language == .th ? "ติดตั้งแล้ว" : "Installed"),
           isRunning: ocRunning,
           detail: "OpenCode CLI/App (\(verText))",
           dashboardURL: "https://opencode.ai/console",
@@ -714,10 +736,43 @@ public final class ModelCatalogCache: @unchecked Sendable {
   }
 }
 
+/// Thread-safe TTL cache for raw JSON payloads (stats, credentials, limits, info)
+/// so back-to-back refreshes do not re-fetch unchanged endpoints.
+public final class TTLDataCache: @unchecked Sendable {
+  private struct Entry {
+    let data: Data
+    let storedAt: Date
+  }
+
+  private let lock = NSLock()
+  private var entries: [String: Entry] = [:]
+
+  public init() {}
+
+  public func data(forKey key: String, ttl: TimeInterval, now: Date) -> Data? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let entry = entries[key], now.timeIntervalSince(entry.storedAt) < ttl else { return nil }
+    return entry.data
+  }
+
+  public func store(_ data: Data, forKey key: String, now: Date) {
+    lock.lock()
+    defer { lock.unlock() }
+    entries[key] = Entry(data: data, storedAt: now)
+  }
+
+  public func invalidate() {
+    lock.lock()
+    defer { lock.unlock() }
+    entries.removeAll()
+  }
+}
+
 public struct UsageLoader: Sendable {
-  public typealias ToolScanner = @Sendable (String?) -> [ExternalToolDisplay]
+  public typealias ToolScanner = @Sendable (String?, DisplayLanguage) -> [ExternalToolDisplay]
   public typealias LocalModelReader = @Sendable () -> LocalOpenCodeModelState
-  public typealias AntigravityScanner = @Sendable (Date) -> AntigravityActivityInfo
+  public typealias AntigravityScanner = @Sendable (Date, DisplayLanguage) -> AntigravityActivityInfo
 
   private let cli: OpenCodeCLI
   private let http: HTTPClient
@@ -725,13 +780,14 @@ public struct UsageLoader: Sendable {
   private let localModelReader: LocalModelReader
   private let antigravityScanner: AntigravityScanner
   private let modelCache: ModelCatalogCache
+  private let dataCache: TTLDataCache
 
   public init(
     cli: OpenCodeCLI = OpenCodeCLI(),
     http: HTTPClient = HTTPClient(),
-    toolScanner: @escaping ToolScanner = LocalToolInspector.scan,
+    toolScanner: @escaping ToolScanner = { version, language in LocalToolInspector.scan(openCodeVersion: version, language: language) },
     localModelReader: @escaping LocalModelReader = LocalOpenCodeStateReader.read,
-    antigravityScanner: @escaping AntigravityScanner = LocalToolInspector.scanAntigravityActivity,
+    antigravityScanner: @escaping AntigravityScanner = { now, language in LocalToolInspector.scanAntigravityActivity(now: now, language: language) },
     modelCacheTTL: TimeInterval = 300
   ) {
     self.cli = cli
@@ -740,17 +796,20 @@ public struct UsageLoader: Sendable {
     self.localModelReader = localModelReader
     self.antigravityScanner = antigravityScanner
     self.modelCache = ModelCatalogCache(ttl: modelCacheTTL)
+    self.dataCache = TTLDataCache()
   }
 
   public func invalidateModelCache() {
     modelCache.invalidate()
+    dataCache.invalidate()
   }
 
   public func load(
     selectedSessionID: String? = nil,
     now: Date = Date(),
     timeZone: TimeZone = .current,
-    forceRefreshModels: Bool = false
+    forceRefreshModels: Bool = false,
+    language: DisplayLanguage = .th
   ) -> UsageSnapshot {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
@@ -762,6 +821,23 @@ public struct UsageLoader: Sendable {
     let startOfMonth = calendar.date(from: monthComps) ?? startOfToday
     let startOfMonthMs = Int64(startOfMonth.timeIntervalSince1970 * 1000.0)
     let tzEncoded = timeZone.identifier.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "UTC"
+    // Force-refresh (menu Refresh button) bypasses every cache; ordinary
+    // SSE/polling refreshes reuse payloads younger than their TTL.
+    let bypassCache = forceRefreshModels
+    let cliForCache = cli
+    let dataCacheRef = dataCache
+    func fetchCached<T: Decodable>(_ path: String, ttl: TimeInterval, as type: T.Type) -> T? {
+      if !bypassCache, let data = dataCacheRef.data(forKey: path, ttl: ttl, now: now) {
+        return try? JSONDecoder().decode(type, from: data)
+      }
+      // Only cache payloads that actually decode, so one malformed response
+      // is not re-served for the whole TTL.
+      guard let data = try? cliForCache.getRaw(path),
+            let decoded = try? JSONDecoder().decode(type, from: data)
+      else { return nil }
+      dataCacheRef.store(data, forKey: path, now: now)
+      return decoded
+    }
     let statsPath = "/api/experimental/session/stats?from=\(startOfTodayMs)&timezone=\(tzEncoded)"
     let weeklyStatsPath = "/api/experimental/session/stats?from=\(startOf7DaysMs)&timezone=\(tzEncoded)"
     let monthlyStatsPath = "/api/experimental/session/stats?from=\(startOfMonthMs)&timezone=\(tzEncoded)"
@@ -793,7 +869,7 @@ public struct UsageLoader: Sendable {
     group.enter()
     queue.async {
       defer { group.leave() }
-      recentSlot.set(try? cli.get("/api/session?limit=10", as: SessionListResponse.self))
+      recentSlot.set(try? cli.get("/api/session?limit=30", as: SessionListResponse.self))
     }
 
     if !forceRefreshModels, let cachedModels = modelCache.validValue(now: now) {
@@ -813,39 +889,42 @@ public struct UsageLoader: Sendable {
     group.enter()
     queue.async {
       defer { group.leave() }
-      if let data = try? cli.getRaw("/api/experimental/usage/limits") {
-        quotaSlot.set(QuotaFormatter.parse(from: data, now: now, timeZone: timeZone))
+      if !bypassCache, let data = dataCache.data(forKey: "/api/experimental/usage/limits", ttl: 30, now: now) {
+        quotaSlot.set(QuotaFormatter.parse(from: data, now: now, timeZone: timeZone, language: language))
+      } else if let data = try? cli.getRaw("/api/experimental/usage/limits") {
+        dataCache.store(data, forKey: "/api/experimental/usage/limits", now: now)
+        quotaSlot.set(QuotaFormatter.parse(from: data, now: now, timeZone: timeZone, language: language))
       }
     }
 
     group.enter()
     queue.async {
       defer { group.leave() }
-      statsSlot.set(try? cli.get(statsPath, as: SessionStatsResponse.self))
+      statsSlot.set(fetchCached(statsPath, ttl: 20, as: SessionStatsResponse.self))
     }
 
     group.enter()
     queue.async {
       defer { group.leave() }
-      weeklyStatsSlot.set(try? cli.get(weeklyStatsPath, as: SessionStatsResponse.self))
+      weeklyStatsSlot.set(fetchCached(weeklyStatsPath, ttl: 20, as: SessionStatsResponse.self))
     }
 
     group.enter()
     queue.async {
       defer { group.leave() }
-      monthlyStatsSlot.set(try? cli.get(monthlyStatsPath, as: SessionStatsResponse.self))
+      monthlyStatsSlot.set(fetchCached(monthlyStatsPath, ttl: 20, as: SessionStatsResponse.self))
     }
 
     group.enter()
     queue.async {
       defer { group.leave() }
-      credsSlot.set(try? cli.get("/api/credential", as: CredentialsResponse.self))
+      credsSlot.set(fetchCached("/api/credential", ttl: 30, as: CredentialsResponse.self))
     }
 
     group.enter()
     queue.async {
       defer { group.leave() }
-      infoSlot.set(try? cli.get("/api/info", as: OpenCodeInfoResponse.self))
+      infoSlot.set(fetchCached("/api/info", ttl: 300, as: OpenCodeInfoResponse.self))
     }
 
     group.enter()
@@ -911,8 +990,8 @@ public struct UsageLoader: Sendable {
       }
     }
 
-    let externalTools = toolScanner(openCodeVersion)
-    let agActivity = antigravityScanner(now)
+    let externalTools = toolScanner(openCodeVersion, language)
+    let agActivity = antigravityScanner(now, language)
 
     func buildProviders() -> [ProviderCardDisplay] {
       var list: [ProviderCardDisplay] = [
@@ -921,25 +1000,29 @@ public struct UsageLoader: Sendable {
           credits: orCreditsSlot.get(),
           hasCredential: openRouterKey != nil,
           now: now,
-          timeZone: timeZone
+          timeZone: timeZone,
+          language: language
         ),
         ProviderFormatter.googleCard(
           hasCredential: hasGoogleKey,
-          dailyStats: dailyStats?.data
+          dailyStats: dailyStats?.data,
+          language: language
         ),
         ProviderFormatter.ollamaCard(
           tags: ollamaTagsSlot.get(),
-          ps: ollamaPSSlot.get()
+          ps: ollamaPSSlot.get(),
+          language: language
         ),
       ]
-      if let lmCard = ProviderFormatter.lmStudioCard(models: lmStudioSlot.get()) {
+      if let lmCard = ProviderFormatter.lmStudioCard(models: lmStudioSlot.get(), language: language) {
         list.append(lmCard)
       }
       if let dsCard = ProviderFormatter.deepSeekCard(
         hasCredential: deepSeekKey != nil,
         balance: deepSeekBalanceSlot.get(),
-        dailyStats: dailyStats?.data
-      ) {
+         dailyStats: dailyStats?.data,
+         language: language
+       ) {
         list.append(dsCard)
       }
       if let openAICard = ProviderFormatter.apiProviderCard(
@@ -948,7 +1031,8 @@ public struct UsageLoader: Sendable {
         providerIDs: ["openai"],
         dashboardURL: "https://platform.openai.com/usage",
         hasCredential: hasOpenAIKey,
-        dailyStats: dailyStats?.data
+        dailyStats: dailyStats?.data,
+        language: language
       ) {
         list.append(openAICard)
       }
@@ -958,7 +1042,8 @@ public struct UsageLoader: Sendable {
         providerIDs: ["anthropic"],
         dashboardURL: "https://console.anthropic.com/settings/billing",
         hasCredential: hasAnthropicKey,
-        dailyStats: dailyStats?.data
+        dailyStats: dailyStats?.data,
+        language: language
       ) {
         list.append(anthropicCard)
       }
@@ -968,7 +1053,8 @@ public struct UsageLoader: Sendable {
         providerIDs: ["groq"],
         dashboardURL: "https://console.groq.com/settings/limits",
         hasCredential: hasGroqKey,
-        dailyStats: dailyStats?.data
+        dailyStats: dailyStats?.data,
+        language: language
       ) {
         list.append(groqCard)
       }
@@ -977,7 +1063,7 @@ public struct UsageLoader: Sendable {
 
     do {
       guard let activeResult = activeSlot.get() else {
-        throw UsageLoaderError.failed("ไม่ได้รับข้อมูล active session")
+        throw UsageLoaderError.failed(language == .th ? "ไม่ได้รับข้อมูล active session" : "No active session data received")
       }
       let active = try activeResult.get()
 
@@ -1058,7 +1144,8 @@ public struct UsageLoader: Sendable {
         antigravityActivity: agActivity,
         fetchError: nil,
         now: now,
-        timeZone: timeZone
+        timeZone: timeZone,
+        language: language
       )
     } catch {
       phase2Group.wait()
@@ -1079,7 +1166,8 @@ public struct UsageLoader: Sendable {
         antigravityActivity: agActivity,
         fetchError: String(describing: error),
         now: now,
-        timeZone: timeZone
+        timeZone: timeZone,
+        language: language
       )
     }
   }
