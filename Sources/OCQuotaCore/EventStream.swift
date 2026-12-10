@@ -15,9 +15,13 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
         let type: String?
       }
       let status: StatusObj?
+      let sessionID: String?
+      let sessionId: String?
+      let id: String?
     }
     let type: String?
     let data: PayloadData?
+    let properties: PayloadData?
   }
 
   private let lock = NSLock()
@@ -27,7 +31,7 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
 
   private let debounceMilliseconds: UInt64
   private let onRelevantEvent: @Sendable (String) -> Void
-  private let onActivityStateChanged: @Sendable (Bool) -> Void
+  private let onActivityStateChanged: @Sendable (String?, Bool) -> Void
   private let onConnectionChanged: @Sendable (Bool) -> Void
 
   /// Event types emitted by OpenCode that imply token/session/model state may have changed.
@@ -42,7 +46,7 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
   public init(
     debounceMilliseconds: UInt64 = 650,
     onRelevantEvent: @escaping @Sendable (String) -> Void,
-    onActivityStateChanged: @escaping @Sendable (Bool) -> Void = { _ in },
+    onActivityStateChanged: @escaping @Sendable (String?, Bool) -> Void = { _, _ in },
     onConnectionChanged: @escaping @Sendable (Bool) -> Void = { _ in }
   ) {
     self.debounceMilliseconds = debounceMilliseconds
@@ -108,6 +112,13 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
   /// Pure helper that detects busy/idle transitions from SSE lines for the Live Response Timer.
   /// Returns `true` when AI starts working, `false` when AI goes idle, or `nil` if unrelated.
   public static func parseActivityBusyState(fromLine line: String) -> Bool? {
+    parseActivityEvent(fromLine: line)?.isBusy
+  }
+
+  /// Session-aware variant: also extracts the session id from `data` or
+  /// `properties` payloads (both shapes occur across OpenCode versions) so the
+  /// live timer only tracks the session the user is actually viewing.
+  public static func parseActivityEvent(fromLine line: String) -> (sessionID: String?, isBusy: Bool)? {
     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.hasPrefix("data:") else { return nil }
     let payload = trimmed.dropFirst("data:".count).trimmingCharacters(in: .whitespaces)
@@ -117,11 +128,35 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
           let eventType = envelope.type
     else { return nil }
 
-    if eventType == "session.idle" { return false }
-    if eventType == "session.busy" { return true }
-    if eventType == "session.status", let st = envelope.data?.status?.type?.lowercased() {
-      if st == "busy" || st == "running" { return true }
-      if st == "idle" { return false }
+    let payloads = [envelope.data, envelope.properties].compactMap { $0 }
+    var sessionID: String?
+    for payload in payloads {
+      if let candidate = payload.sessionID ?? payload.sessionId {
+        sessionID = candidate
+        break
+      }
+    }
+    if sessionID == nil {
+      for payload in payloads {
+        if let candidate = payload.id, candidate.hasPrefix("ses_") {
+          sessionID = candidate
+          break
+        }
+      }
+    }
+
+    if eventType == "session.idle" { return (sessionID, false) }
+    if eventType == "session.busy" { return (sessionID, true) }
+    if eventType == "session.status" {
+      var st: String?
+      for payload in payloads {
+        if let type = payload.status?.type {
+          st = type.lowercased()
+          break
+        }
+      }
+      if st == "busy" || st == "running" { return (sessionID, true) }
+      if st == "idle" { return (sessionID, false) }
     }
     return nil
   }
@@ -177,8 +212,8 @@ public final class OpenCodeEventWatcher: @unchecked Sendable {
 
         for try await line in bytes.lines {
           if Task.isCancelled || checkStopped() { break }
-          if let busy = Self.parseActivityBusyState(fromLine: line) {
-            onActivityStateChanged(busy)
+          if let activity = Self.parseActivityEvent(fromLine: line) {
+            onActivityStateChanged(activity.sessionID, activity.isBusy)
           }
           if let eventType = Self.parseRelevantEventType(fromLine: line) {
             scheduleDebouncedTrigger(eventType: eventType)
