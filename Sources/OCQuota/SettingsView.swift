@@ -128,12 +128,14 @@ struct SettingsContentView: View {
           Picker("", selection: $store.refreshIntervalSeconds) {
             Text(store.t("10 วิ", "10s")).tag(10)
             Text(store.t("20 วิ", "20s")).tag(20)
+            Text(store.t("30 วิ", "30s")).tag(30)
             Text(store.t("60 วิ", "60s")).tag(60)
+            Text(store.t("120 วิ", "120s")).tag(120)
           }
           .labelsHidden()
-          .pickerStyle(.segmented)
+          .pickerStyle(.menu)
           .controlSize(.small)
-          .frame(width: 140)
+          .frame(width: 110)
           .onChange(of: store.refreshIntervalSeconds) { _, newValue in
             store.setRefreshInterval(newValue)
           }
@@ -159,19 +161,59 @@ struct SettingsContentView: View {
               .foregroundStyle(.secondary)
             Spacer()
             Picker("", selection: $store.lowContextThresholdPercent) {
-              Text("10%").tag(10)
-              Text("15%").tag(15)
-              Text("20%").tag(20)
-              Text("30%").tag(30)
+              ForEach([5, 10, 15, 20, 25, 30, 40, 50], id: \.self) { value in
+                Text("\(value)%").tag(value)
+              }
             }
             .labelsHidden()
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .controlSize(.mini)
-            .frame(width: 170)
+            .frame(width: 84)
             .onChange(of: store.lowContextThresholdPercent) { _, newValue in
               store.setLowContextThreshold(newValue)
             }
           }
+        }
+
+        Toggle(isOn: $store.notifyProviderQuota) {
+          Text(store.t("แจ้งเตือนเมื่อโควต้า Provider เหลือน้อย", "Provider low-quota alert"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.notifyProviderQuota) { _, newValue in
+          store.setNotifyProviderQuota(newValue)
+        }
+
+        if store.notifyProviderQuota {
+          HStack {
+            Text(store.t("เตือนโควต้าเมื่อเหลือต่ำกว่า", "Quota alert below"))
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            Spacer()
+            Picker("", selection: $store.providerQuotaThresholdPercent) {
+              ForEach([5, 10, 15, 20, 25, 30, 40, 50], id: \.self) { value in
+                Text("\(value)%").tag(value)
+              }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.mini)
+            .frame(width: 84)
+            .onChange(of: store.providerQuotaThresholdPercent) { _, newValue in
+              store.setProviderQuotaThreshold(newValue)
+            }
+          }
+        }
+
+        Toggle(isOn: $store.notifyBudget) {
+          Text(store.t("แจ้งเตือนงบรายเดือน (80% / 100%)", "Monthly budget alerts (80% / 100%)"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.notifyBudget) { _, newValue in
+          store.setNotifyBudget(newValue)
         }
 
         Divider().opacity(0.35)
@@ -198,6 +240,9 @@ struct SettingsContentView: View {
             Text("$50").tag(50.0)
             Text("$100").tag(100.0)
             Text("$200").tag(200.0)
+            if store.monthlyBudgetUSD > 0 && !UsageStore.budgetPresetOptions.contains(store.monthlyBudgetUSD) {
+              Text(String(format: "$%g", store.monthlyBudgetUSD)).tag(store.monthlyBudgetUSD)
+            }
           }
           .labelsHidden()
           .pickerStyle(.menu)
@@ -205,7 +250,21 @@ struct SettingsContentView: View {
           .frame(width: 82)
           .onChange(of: store.monthlyBudgetUSD) { _, newValue in
             store.setMonthlyBudgetUSD(newValue)
+            store.budgetDraftText = newValue > 0 ? String(format: "%g", newValue) : ""
           }
+
+          TextField("$", text: $store.budgetDraftText)
+            .frame(width: 64)
+            .controlSize(.mini)
+            .multilineTextAlignment(.trailing)
+            .help(store.t("กรอกงบเองแล้วกด Enter", "Type a custom budget and press Enter"))
+            .onSubmit {
+              if let value = Double(store.budgetDraftText), value.isFinite, value >= 0, value <= 100_000 {
+                store.setMonthlyBudgetUSD(value)
+              } else {
+                store.budgetDraftText = store.monthlyBudgetUSD > 0 ? String(format: "%g", store.monthlyBudgetUSD) : ""
+              }
+            }
         }
 
         HStack {
@@ -216,6 +275,79 @@ struct SettingsContentView: View {
           .buttonStyle(.bordered)
           .controlSize(.mini)
         }
+      }
+
+      // Section 3: Antigravity & Local Tools
+      settingsCard(title: store.t("Antigravity & เครื่องมือในเครื่อง", "Antigravity & Local Tools"), icon: "gauge.with.dots.needle.33percent") {
+        HStack {
+          VStack(alignment: .leading, spacing: 1) {
+            Text(store.t("โมเดลที่ติดตาม", "Tracked model"))
+              .font(.caption)
+            Text("\(store.agSelectedModel) · AG \(store.agPercentDisplayShort)")
+              .font(.system(size: 9.5))
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
+          }
+          Spacer()
+          Text(store.agStatus.resetText)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+
+        Toggle(isOn: $store.agNotifyOnReset) {
+          Text(store.t("แจ้งเตือนเมื่อครบรอบรีเซ็ต Antigravity", "Notify when Antigravity window resets"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.agNotifyOnReset) { _, newValue in
+          store.persistAntigravityNotify(newValue)
+        }
+
+        HStack(spacing: 8) {
+          Button(store.t("เริ่มรอบ 5 ชม.", "Start 5h window")) {
+            store.startAntigravity5hWindow()
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.mini)
+
+          Button(store.t("เปิด Antigravity", "Open Antigravity")) {
+            store.openAntigravityApp()
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.mini)
+
+          Spacer()
+        }
+
+        Toggle(isOn: $store.scanExternalTools) {
+          Text(store.t("สแกนเครื่องมือในเครื่อง (Claude Code, Codex ฯลฯ)", "Scan local tools (Claude Code, Codex, etc.)"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.scanExternalTools) { _, newValue in
+          store.setScanExternalTools(newValue)
+        }
+
+        Toggle(isOn: $store.scanAntigravity) {
+          Text(store.t("สแกนกิจกรรม Antigravity", "Scan Antigravity activity"))
+            .font(.caption)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+        .onChange(of: store.scanAntigravity) { _, newValue in
+          store.setScanAntigravity(newValue)
+        }
+
+        Text(store.t(
+          "เครื่องมือในเครื่อง (Gemini CLI, Claude Code, Codex CLI ฯลฯ) แสดงในแท็บ Providers รายละเอียดรอบ 5 ชม. เปิดได้จากโหมดย่อในแถบเมนู",
+          "Local tools (Gemini CLI, Claude Code, Codex CLI, etc.) appear in the Providers tab. The 5-hour detail is available from compact menu-bar view."
+        ))
+        .font(.system(size: 9.5))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
       }
 
       // Section 4: Data & Export
@@ -323,6 +455,66 @@ struct SettingsContentView: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
+
+        Divider().opacity(0.35)
+
+        VStack(alignment: .leading, spacing: 4) {
+          Text(store.t("วินิจฉัย / Diagnostics", "Diagnostics"))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+
+          HStack {
+            Text(store.t("SSE Live", "SSE Live"))
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            Spacer()
+            Text(store.sseConnected ? store.t("เชื่อมต่ออยู่", "Connected") : store.t("ไม่ได้เชื่อมต่อ (ใช้ Polling)", "Disconnected (polling)"))
+              .font(.caption2)
+              .monospacedDigit()
+          }
+
+          HStack {
+            Text(store.t("อัปเดตล่าสุด", "Last updated"))
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            Spacer()
+            Text(store.snapshot.updatedAt, style: .time)
+              .font(.caption2)
+              .monospacedDigit()
+          }
+
+          HStack {
+            Text(store.t("ข้อผิดพลาดล่าสุด", "Last error"))
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            Spacer()
+            Text(store.snapshot.errorMessage ?? store.t("ไม่มี", "None"))
+              .font(.caption2)
+              .foregroundStyle(store.snapshot.errorMessage == nil ? Color.secondary : Color.red)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+
+          HStack(spacing: 8) {
+            Button(store.t("คัดลอกข้อมูลวินิจฉัย", "Copy Diagnostics")) {
+              store.copyDiagnostics()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            if let msg = store.diagnosticsStatusMessage {
+              Text(msg)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+          }
+        }
+      }
+    }
+    .onAppear {
+      if store.budgetDraftText.isEmpty && store.monthlyBudgetUSD > 0 {
+        store.budgetDraftText = String(format: "%g", store.monthlyBudgetUSD)
       }
     }
   }
