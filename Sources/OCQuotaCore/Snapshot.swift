@@ -315,10 +315,17 @@ public enum SessionStatus: String, Equatable, Sendable {
   case none
 
   public var label: String {
-    switch self {
-    case .active: return "กำลังทำงาน"
-    case .recent: return "Session ล่าสุด"
-    case .none: return "ไม่มี Session"
+    label(for: .th)
+  }
+
+  public func label(for language: DisplayLanguage) -> String {
+    switch (self, language) {
+    case (.active, .th): return "กำลังทำงาน"
+    case (.active, .en): return "Active"
+    case (.recent, .th): return "Session ล่าสุด"
+    case (.recent, .en): return "Latest session"
+    case (.none, .th): return "ไม่มี Session"
+    case (.none, .en): return "No session"
     }
   }
 }
@@ -531,10 +538,17 @@ public enum AntigravityResetSource: Equatable, Sendable {
   case none
 
   public var label: String {
-    switch self {
-    case .manual: return "ตั้งเวลาเอง"
-    case .autoEstimated: return "ประมาณอัตโนมัติ (รอบ 5 ชม.)"
-    case .none: return "ยังไม่เริ่มรอบ"
+    label(for: .th)
+  }
+
+  public func label(for language: DisplayLanguage) -> String {
+    switch (self, language) {
+    case (.manual, .th): return "ตั้งเวลาเอง"
+    case (.manual, .en): return "Manual time"
+    case (.autoEstimated, .th): return "ประมาณอัตโนมัติ (รอบ 5 ชม.)"
+    case (.autoEstimated, .en): return "Auto-estimated (5h window)"
+    case (.none, .th): return "ยังไม่เริ่มรอบ"
+    case (.none, .en): return "Window not started"
     }
   }
 }
@@ -568,7 +582,8 @@ public enum AntigravityTracker {
     activity: AntigravityActivityInfo,
     manualResetAt: Date?,
     now: Date = Date(),
-    timeZone: TimeZone = .current
+    timeZone: TimeZone = .current,
+    language: DisplayLanguage = .th
   ) -> AntigravityStatusSummary {
     if let manualResetAt {
       let remaining = manualResetAt.timeIntervalSince(now)
@@ -576,8 +591,8 @@ public enum AntigravityTracker {
       let elapsed = rollingWindowSeconds - max(0, remaining)
       let progress = max(0.0, min(1.0, elapsed / rollingWindowSeconds))
       let text = isDue
-        ? "ครบเวลารีเซ็ตแล้ว!"
-        : ContextMath.formatResetCountdown(until: manualResetAt, now: now, timeZone: timeZone)
+        ? (language == .th ? "ครบเวลารีเซ็ตแล้ว!" : "Reset time reached!")
+        : ContextMath.formatResetCountdown(until: manualResetAt, now: now, timeZone: timeZone, language: language)
       return AntigravityStatusSummary(
         resetAt: manualResetAt,
         source: .manual,
@@ -593,7 +608,7 @@ public enum AntigravityTracker {
       if remaining > 0 {
         let elapsed = now.timeIntervalSince(earliest)
         let progress = max(0.0, min(1.0, elapsed / rollingWindowSeconds))
-        let text = ContextMath.formatResetCountdown(until: estimated, now: now, timeZone: timeZone)
+        let text = ContextMath.formatResetCountdown(until: estimated, now: now, timeZone: timeZone, language: language)
         return AntigravityStatusSummary(
           resetAt: estimated,
           source: .autoEstimated,
@@ -607,7 +622,9 @@ public enum AntigravityTracker {
     return AntigravityStatusSummary(
       resetAt: nil,
       source: .none,
-      resetText: "พร้อมใช้งาน (กดเริ่มรอบ 5 ชม. หรือตั้งเวลา)",
+      resetText: language == .th
+        ? "พร้อมใช้งาน (กดเริ่มรอบ 5 ชม. หรือตั้งเวลา)"
+        : "Ready (start 5h window or set time)",
       isResetDue: false,
       windowProgress: 0
     )
@@ -685,6 +702,7 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
   public let detail: String
   public let dashboardURL: String?
   public let dashboardLabel: String?
+  public let remainingPercent: Int?
 
   public init(
     id: String,
@@ -693,7 +711,8 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     isRunning: Bool,
     detail: String,
     dashboardURL: String? = nil,
-    dashboardLabel: String? = nil
+    dashboardLabel: String? = nil,
+    remainingPercent: Int? = nil
   ) {
     self.id = id
     self.name = name
@@ -702,6 +721,7 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     self.detail = detail
     self.dashboardURL = dashboardURL
     self.dashboardLabel = dashboardLabel
+    self.remainingPercent = remainingPercent
   }
 }
 
@@ -866,7 +886,8 @@ public enum SnapshotBuilder {
     antigravityActivity: AntigravityActivityInfo = AntigravityActivityInfo(),
     fetchError: String?,
     now: Date = Date(),
-    timeZone: TimeZone = .current
+    timeZone: TimeZone = .current,
+    language: DisplayLanguage = .th
   ) -> UsageSnapshot {
     let resolvedQuotaMeters = parsedQuota?.meters ?? []
     let resolvedQuotaSummary = parsedQuota?.summary ?? quota
@@ -875,7 +896,8 @@ public enum SnapshotBuilder {
       from: dailyStats?.data,
       weeklyActivitySource: weeklyStats?.data.activity,
       now: now,
-      timeZone: timeZone
+      timeZone: timeZone,
+      language: language
     )
     let monthlyDisplay = makeMonthlyUsage(from: monthlyStats?.data, now: now, timeZone: timeZone)
     let activeKeys = Set((active?.data ?? [:]).keys)
@@ -883,7 +905,8 @@ public enum SnapshotBuilder {
       recentSessions: recentSessions,
       activeKeys: activeKeys,
       localModelState: localModelState,
-      models: models
+      models: models,
+      language: language
     )
 
     if let fetchError {
@@ -905,6 +928,7 @@ public enum SnapshotBuilder {
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
+        contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
         updatedAt: now,
         errorMessage: fetchError
       )
@@ -931,9 +955,9 @@ public enum SnapshotBuilder {
         let zero = TokenUsage(input: 0, output: 0, reasoning: 0, cache: CacheUsage(read: 0, write: 0))
         return UsageSnapshot(
           title: "OC \(ContextMath.menuTitle(limit)) · 100%",
-          detail: "เหลือ \(ContextMath.grouped(limit)) / \(ContextMath.grouped(limit)) tokens (100%)",
+          detail: language == .th ? "เหลือ \(ContextMath.grouped(limit)) / \(ContextMath.grouped(limit)) tokens (100%)" : "\(ContextMath.grouped(limit)) / \(ContextMath.grouped(limit)) tokens left (100%)",
           sessionID: LocalOpenCodeModelState.cliSentinelID,
-          sessionName: "OpenCode CLI (พร้อมพิมพ์)",
+          sessionName: language == .th ? "OpenCode CLI (พร้อมพิมพ์)" : "OpenCode CLI (ready to type)",
           sessionStatus: .recent,
           modelName: displayName,
           providerName: providerName,
@@ -953,7 +977,8 @@ public enum SnapshotBuilder {
           providers: providers,
           externalTools: externalTools,
           antigravityActivity: antigravityActivity,
-          updatedAt: now
+          contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
+        updatedAt: now
         )
       }
     }
@@ -978,9 +1003,9 @@ public enum SnapshotBuilder {
         let zero = TokenUsage(input: 0, output: 0, reasoning: 0, cache: CacheUsage(read: 0, write: 0))
         return UsageSnapshot(
           title: "OC \(ContextMath.menuTitle(limit)) · 100%",
-          detail: "เหลือ \(ContextMath.grouped(limit)) / \(ContextMath.grouped(limit)) tokens (100%)",
+          detail: language == .th ? "เหลือ \(ContextMath.grouped(limit)) / \(ContextMath.grouped(limit)) tokens (100%)" : "\(ContextMath.grouped(limit)) / \(ContextMath.grouped(limit)) tokens left (100%)",
           sessionID: LocalOpenCodeModelState.draftSentinelID,
-          sessionName: "แท็บใหม่ (Draft)",
+          sessionName: language == .th ? "แท็บใหม่ (Draft)" : "New tab (Draft)",
           sessionStatus: .recent,
           modelName: displayName,
           providerName: providerName,
@@ -1000,7 +1025,8 @@ public enum SnapshotBuilder {
           providers: providers,
           externalTools: externalTools,
           antigravityActivity: antigravityActivity,
-          updatedAt: now
+          contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
+        updatedAt: now
         )
       }
     }
@@ -1029,7 +1055,7 @@ public enum SnapshotBuilder {
     guard let chosenID else {
       return UsageSnapshot(
         title: menuTitleForNoSession(quotaMeters: resolvedQuotaMeters),
-        detail: "ยังไม่มี session ใน OpenCode",
+        detail: language == .th ? "ยังไม่มี session ใน OpenCode" : "No session in OpenCode yet",
         sessionName: "",
         sessionStatus: .none,
         modelName: "",
@@ -1045,6 +1071,7 @@ public enum SnapshotBuilder {
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
+        contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
         updatedAt: now
       )
     }
@@ -1062,7 +1089,7 @@ public enum SnapshotBuilder {
     else {
       return UsageSnapshot(
         title: "OC ?",
-        detail: "อ่านขนาด context ของโมเดลไม่ได้",
+        detail: language == .th ? "อ่านขนาด context ของโมเดลไม่ได้" : "Could not read model context limit",
         sessionID: chosenID,
         sessionName: sessionName,
         sessionStatus: status,
@@ -1081,6 +1108,7 @@ public enum SnapshotBuilder {
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
+        contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
         updatedAt: now
       )
     }
@@ -1094,7 +1122,7 @@ public enum SnapshotBuilder {
 
     return UsageSnapshot(
       title: "OC \(ContextMath.menuTitle(remaining)) · \(pct)%",
-      detail: "เหลือ \(ContextMath.grouped(remaining)) / \(ContextMath.grouped(limit)) tokens (\(pct)%)",
+      detail: language == .th ? "เหลือ \(ContextMath.grouped(remaining)) / \(ContextMath.grouped(limit)) tokens (\(pct)%)" : "\(ContextMath.grouped(remaining)) / \(ContextMath.grouped(limit)) tokens left (\(pct)%)",
       sessionID: chosenID,
       sessionName: sessionName,
       sessionStatus: status,
@@ -1117,6 +1145,7 @@ public enum SnapshotBuilder {
       providers: providers,
       externalTools: externalTools,
       antigravityActivity: antigravityActivity,
+      contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
       updatedAt: now
     )
   }
@@ -1125,7 +1154,8 @@ public enum SnapshotBuilder {
     recentSessions: SessionListResponse?,
     activeKeys: Set<String>,
     localModelState: LocalOpenCodeModelState,
-    models: ModelsResponse?
+    models: ModelsResponse?,
+    language: DisplayLanguage = .th
   ) -> [SessionChoice] {
     var list: [SessionChoice] = []
 
@@ -1134,7 +1164,7 @@ public enum SnapshotBuilder {
       list.append(
         SessionChoice(
           id: LocalOpenCodeModelState.draftSentinelID,
-          title: "แท็บใหม่ OpenCode (Draft)",
+          title: language == .th ? "แท็บใหม่ OpenCode (Draft)" : "New OpenCode tab (Draft)",
           modelID: display,
           providerID: draftModel.providerID ?? "",
           isActive: false,
@@ -1148,7 +1178,7 @@ public enum SnapshotBuilder {
       list.append(
         SessionChoice(
           id: LocalOpenCodeModelState.cliSentinelID,
-          title: "OpenCode CLI (โมเดลปัจจุบัน)",
+          title: language == .th ? "OpenCode CLI (โมเดลปัจจุบัน)" : "OpenCode CLI (current model)",
           modelID: display,
           providerID: cliModel.providerID ?? "",
           isActive: false,
@@ -1189,13 +1219,14 @@ public enum SnapshotBuilder {
     from info: SessionStatsInfo?,
     weeklyActivitySource: [SessionStatsActivityEntry]?,
     now: Date,
-    timeZone: TimeZone
+    timeZone: TimeZone,
+    language: DisplayLanguage = .th
   ) -> DailyUsageDisplay? {
     guard let info else { return nil }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
     let midnight = ContextMath.nextLocalMidnight(from: now, calendar: calendar)
-    let resetText = ContextMath.formatResetCountdown(until: midnight, now: now, timeZone: timeZone)
+    let resetText = ContextMath.formatResetCountdown(until: midnight, now: now, timeZone: timeZone, language: language)
 
     let modelRows: [ModelUsageRow] = (info.models ?? [])
       .map { entry in
@@ -1214,7 +1245,8 @@ public enum SnapshotBuilder {
     let weeklyPoints = makeWeeklyActivityPoints(
       entries: weeklyActivitySource ?? info.activity ?? [],
       now: now,
-      timeZone: timeZone
+      timeZone: timeZone,
+      language: language
     )
 
     return DailyUsageDisplay(
@@ -1248,7 +1280,8 @@ public enum SnapshotBuilder {
   public static func makeWeeklyActivityPoints(
     entries: [SessionStatsActivityEntry],
     now: Date,
-    timeZone: TimeZone
+    timeZone: TimeZone,
+    language: DisplayLanguage = .th
   ) -> [DailyActivityPoint] {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
@@ -1260,7 +1293,9 @@ public enum SnapshotBuilder {
     isoFormatter.locale = Locale(identifier: "en_US_POSIX")
     isoFormatter.dateFormat = "yyyy-MM-dd"
 
-    let thaiWeekdays = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"]
+    let weekdayLabels = language == .th
+      ? ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"]
+      : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     let byDate = Dictionary(entries.map { ($0.date, $0.steps) }, uniquingKeysWith: +)
 
     return (-6...0).compactMap { offset in
@@ -1269,7 +1304,7 @@ public enum SnapshotBuilder {
       let weekdayIdx = max(1, min(7, calendar.component(.weekday, from: day))) - 1
       return DailyActivityPoint(
         date: dateStr,
-        shortLabel: thaiWeekdays[weekdayIdx],
+        shortLabel: weekdayLabels[weekdayIdx],
         steps: byDate[dateStr] ?? 0,
         isToday: offset == 0
       )
@@ -1283,16 +1318,17 @@ public enum ProviderFormatter {
     credits: OpenRouterCreditsData?,
     hasCredential: Bool,
     now: Date = Date(),
-    timeZone: TimeZone = .current
+    timeZone: TimeZone = .current,
+    language: DisplayLanguage = .th
   ) -> ProviderCardDisplay {
     let dashboard = "https://openrouter.ai/settings/credits"
     guard hasCredential else {
       return ProviderCardDisplay(
         id: "openrouter",
         name: "OpenRouter",
-        statusBadge: "ยังไม่เชื่อมต่อ",
+        statusBadge: language == .th ? "ยังไม่เชื่อมต่อ" : "Not connected",
         isOnline: false,
-        primaryMetric: "ยังไม่ได้ใส่ API Key ใน OpenCode",
+        primaryMetric: language == .th ? "ยังไม่ได้ใส่ API Key ใน OpenCode" : "No API key in OpenCode",
         dashboardURL: dashboard
       )
     }
@@ -1301,9 +1337,9 @@ public enum ProviderFormatter {
       return ProviderCardDisplay(
         id: "openrouter",
         name: "OpenRouter",
-        statusBadge: "มี API Key",
+        statusBadge: language == .th ? "มี API Key" : "API key set",
         isOnline: true,
-        primaryMetric: "โหลดยอดคงเหลือจาก OpenRouter ไม่ได้",
+        primaryMetric: language == .th ? "โหลดยอดคงเหลือจาก OpenRouter ไม่ได้" : "Could not load OpenRouter balance",
         dashboardURL: dashboard
       )
     }
@@ -1314,18 +1350,21 @@ public enum ProviderFormatter {
 
     if creditTotal > 0 {
       let pctLeft = Int(((creditLeft / creditTotal) * 100.0).rounded())
-      var secondary = String(format: "ใช้ไป $%.2f / $%.2f", creditUsed, creditTotal)
+      var secondary = String(format: language == .th ? "ใช้ไป $%.2f / $%.2f" : "Used $%.2f / $%.2f", creditUsed, creditTotal)
       if let free = keyData.freeModelDailyRequests {
-        secondary += " · ฟรีวันนี้เหลือ \(free.remaining)/\(free.limit) req"
+        secondary += language == .th
+          ? " · ฟรีวันนี้เหลือ \(free.remaining)/\(free.limit) req"
+          : " · Free today: \(free.remaining)/\(free.limit) req"
       }
       let utcMidnight = ContextMath.nextUTCMidnight(from: now)
-      let reset = "รีเซ็ตโควต้าฟรี (00:00 UTC): \(ContextMath.formatResetCountdown(until: utcMidnight, now: now, timeZone: timeZone))"
+      let resetPrefix = language == .th ? "รีเซ็ตโควต้าฟรี (00:00 UTC):" : "Free quota reset (00:00 UTC):"
+      let reset = "\(resetPrefix) \(ContextMath.formatResetCountdown(until: utcMidnight, now: now, timeZone: timeZone, language: language))"
       return ProviderCardDisplay(
         id: "openrouter",
         name: "OpenRouter",
-        statusBadge: "เชื่อมต่อแล้ว",
+        statusBadge: language == .th ? "เชื่อมต่อแล้ว" : "Connected",
         isOnline: true,
-        primaryMetric: String(format: "เครดิตคงเหลือ $%.2f (%d%%)", creditLeft, pctLeft),
+        primaryMetric: String(format: language == .th ? "เครดิตคงเหลือ $%.2f (%d%%)" : "Credit left $%.2f (%d%%)", creditLeft, pctLeft),
         secondaryMetric: secondary,
         progressRemainingPercent: pctLeft,
         resetText: reset,
@@ -1338,14 +1377,17 @@ public enum ProviderFormatter {
         ? Int(((Double(free.remaining) / Double(free.limit)) * 100.0).rounded())
         : 0
       let utcMidnight = ContextMath.nextUTCMidnight(from: now)
-      let reset = "รีเซ็ตรอบวัน (00:00 UTC): \(ContextMath.formatResetCountdown(until: utcMidnight, now: now, timeZone: timeZone))"
-      let creditNote = String(format: "เครดิตเติมเงิน $%.2f · วงเงินคีย์ $%.0f", creditLeft, keyData.limit ?? 0)
+      let resetPrefix = language == .th ? "รีเซ็ตรอบวัน (00:00 UTC):" : "Daily reset (00:00 UTC):"
+      let reset = "\(resetPrefix) \(ContextMath.formatResetCountdown(until: utcMidnight, now: now, timeZone: timeZone, language: language))"
+      let creditNote = String(format: language == .th ? "เครดิตเติมเงิน $%.2f · วงเงินคีย์ $%.0f" : "Credit $%.2f · Key limit $%.0f", creditLeft, keyData.limit ?? 0)
       return ProviderCardDisplay(
         id: "openrouter",
         name: "OpenRouter",
-        statusBadge: keyData.isFreeTier == true ? "Free Tier" : "เชื่อมต่อแล้ว",
+        statusBadge: keyData.isFreeTier == true ? "Free Tier" : (language == .th ? "เชื่อมต่อแล้ว" : "Connected"),
         isOnline: true,
-        primaryMetric: "โควต้าโมเดลฟรีเหลือ \(free.remaining) / \(free.limit) req/วัน (\(pctLeft)%)",
+        primaryMetric: language == .th
+          ? "โควต้าโมเดลฟรีเหลือ \(free.remaining) / \(free.limit) req/วัน (\(pctLeft)%)"
+          : "Free model quota: \(free.remaining) / \(free.limit) req/day (\(pctLeft)%)",
         secondaryMetric: creditNote,
         progressRemainingPercent: pctLeft,
         resetText: reset,
@@ -1356,16 +1398,17 @@ public enum ProviderFormatter {
     return ProviderCardDisplay(
       id: "openrouter",
       name: "OpenRouter",
-      statusBadge: "เชื่อมต่อแล้ว",
+      statusBadge: language == .th ? "เชื่อมต่อแล้ว" : "Connected",
       isOnline: true,
-      primaryMetric: String(format: "เครดิตคงเหลือ $%.2f (ใช้ไป $%.2f)", creditLeft, creditUsed),
+      primaryMetric: String(format: language == .th ? "เครดิตคงเหลือ $%.2f (ใช้ไป $%.2f)" : "Credit left $%.2f (used $%.2f)", creditLeft, creditUsed),
       dashboardURL: dashboard
     )
   }
 
   public static func googleCard(
     hasCredential: Bool,
-    dailyStats: SessionStatsInfo?
+    dailyStats: SessionStatsInfo?,
+    language: DisplayLanguage = .th
   ) -> ProviderCardDisplay {
     let dashboard = "https://aistudio.google.com/usage"
     let googleModels = (dailyStats?.models ?? []).filter { $0.model.providerID == "google" }
@@ -1375,39 +1418,46 @@ public enum ProviderFormatter {
       return ProviderCardDisplay(
         id: "google",
         name: "Google Gemini API",
-        statusBadge: "ยังไม่เชื่อมต่อ",
+        statusBadge: language == .th ? "ยังไม่เชื่อมต่อ" : "Not connected",
         isOnline: false,
-        primaryMetric: "ยังไม่ได้ใส่ API Key ใน OpenCode",
+        primaryMetric: language == .th ? "ยังไม่ได้ใส่ API Key ใน OpenCode" : "No API key in OpenCode",
         dashboardURL: dashboard
       )
     }
 
     let primary = tokensToday > 0
-      ? "ใช้ผ่าน OpenCode วันนี้ \(ContextMath.compactCount(tokensToday)) tokens"
-      : "พร้อมใช้งาน (วันนี้ยังไม่ได้เรียกผ่าน OpenCode)"
+      ? (language == .th
+          ? "ใช้ผ่าน OpenCode วันนี้ \(ContextMath.compactCount(tokensToday)) tokens"
+          : "Used via OpenCode today: \(ContextMath.compactCount(tokensToday)) tokens")
+      : (language == .th
+          ? "พร้อมใช้งาน (วันนี้ยังไม่ได้เรียกผ่าน OpenCode)"
+          : "Ready (no calls today via OpenCode)")
     return ProviderCardDisplay(
       id: "google",
       name: "Google Gemini API",
-      statusBadge: "มี API Key",
+      statusBadge: language == .th ? "มี API Key" : "API key set",
       isOnline: true,
       primaryMetric: primary,
-      secondaryMetric: "Google API ไม่มี endpoint ดูโควต้าอัตโนมัติ — กดดูใน AI Studio",
+      secondaryMetric: language == .th
+        ? "Google API ไม่มี endpoint ดูโควต้าอัตโนมัติ — กดดูใน AI Studio"
+        : "Google API has no automatic quota endpoint — view in AI Studio",
       dashboardURL: dashboard
     )
   }
 
   public static func ollamaCard(
     tags: OllamaTagsResponse?,
-    ps: OllamaPSResponse?
+    ps: OllamaPSResponse?,
+    language: DisplayLanguage = .th
   ) -> ProviderCardDisplay {
     guard let tags else {
       return ProviderCardDisplay(
         id: "ollama",
         name: "Ollama (Local)",
-        statusBadge: "ไม่ได้รัน",
+        statusBadge: language == .th ? "ไม่ได้รัน" : "Not running",
         isOnline: false,
-        primaryMetric: "ไม่พบเซิร์ฟเวอร์ที่ localhost:11434",
-        secondaryMetric: "โมเดลรันบนเครื่องฟรี ไม่จำกัด token"
+        primaryMetric: language == .th ? "ไม่พบเซิร์ฟเวอร์ที่ localhost:11434" : "No server at localhost:11434",
+        secondaryMetric: language == .th ? "โมเดลรันบนเครื่องฟรี ไม่จำกัด token" : "Local models are free with no token limits"
       )
     }
 
@@ -1419,34 +1469,42 @@ public enum ProviderFormatter {
       let ctx = m.details?.contextLength.map { " · \(ContextMath.compactCount($0)) ctx" } ?? ""
       firstSummary = "\(m.name)\(ctx)"
     } else {
-      firstSummary = "ยังไม่ได้ดาวน์โหลดโมเดล"
+      firstSummary = language == .th ? "ยังไม่ได้ดาวน์โหลดโมเดล" : "No model downloaded yet"
     }
 
     let runningText = runningNames.isEmpty
-      ? "พร้อมใช้งาน (รันในเครื่อง ไม่มี limit/reset)"
-      : "กำลังโหลดใน RAM: \(runningNames.joined(separator: ", "))"
+      ? (language == .th ? "พร้อมใช้งาน (รันในเครื่อง ไม่มี limit/reset)" : "Ready (local, no limits/resets)")
+      : (language == .th ? "กำลังโหลดใน RAM: \(runningNames.joined(separator: ", "))" : "Loaded in RAM: \(runningNames.joined(separator: ", "))")
 
     return ProviderCardDisplay(
       id: "ollama",
       name: "Ollama (Local)",
-      statusBadge: runningNames.isEmpty ? "พร้อมใช้ (\(modelCount))" : "กำลังรัน",
+      statusBadge: runningNames.isEmpty
+        ? (language == .th ? "พร้อมใช้ (\(modelCount))" : "Ready (\(modelCount))")
+        : (language == .th ? "กำลังรัน" : "Running"),
       isOnline: true,
       primaryMetric: firstSummary,
       secondaryMetric: runningText
     )
   }
 
-  public static func lmStudioCard(models: LMStudioModelsResponse?) -> ProviderCardDisplay? {
+  public static func lmStudioCard(models: LMStudioModelsResponse?, language: DisplayLanguage = .th) -> ProviderCardDisplay? {
     guard let models else { return nil }
     let count = models.data.count
-    let primary = models.data.first?.id ?? "ยังไม่ได้โหลดโมเดลใน LM Studio"
+    let primary = models.data.first?.id ?? (language == .th ? "ยังไม่ได้โหลดโมเดลใน LM Studio" : "No model loaded in LM Studio")
     let secondary = count > 1
-      ? "พร้อมใช้ทั้งหมด \(count) โมเดล (localhost:1234 · ฟรีบนเครื่อง)"
-      : "เซิร์ฟเวอร์ทำงานที่ localhost:1234 (รันบนเครื่อง ไม่จำกัด token)"
+      ? (language == .th
+          ? "พร้อมใช้ทั้งหมด \(count) โมเดล (localhost:1234 · ฟรีบนเครื่อง)"
+          : "Ready: \(count) models (localhost:1234 · free local)")
+      : (language == .th
+          ? "เซิร์ฟเวอร์ทำงานที่ localhost:1234 (รันบนเครื่อง ไม่จำกัด token)"
+          : "Server running at localhost:1234 (local, unlimited tokens)")
     return ProviderCardDisplay(
       id: "lmstudio",
       name: "LM Studio (Local)",
-      statusBadge: count > 0 ? "พร้อมใช้ (\(count))" : "ออนไลน์",
+      statusBadge: count > 0
+        ? (language == .th ? "พร้อมใช้ (\(count))" : "Ready (\(count))")
+        : (language == .th ? "ออนไลน์" : "Online"),
       isOnline: true,
       primaryMetric: primary,
       secondaryMetric: secondary
@@ -1456,7 +1514,8 @@ public enum ProviderFormatter {
   public static func deepSeekCard(
     hasCredential: Bool,
     balance: DeepSeekBalanceResponse?,
-    dailyStats: SessionStatsInfo?
+    dailyStats: SessionStatsInfo?,
+    language: DisplayLanguage = .th
   ) -> ProviderCardDisplay? {
     let dashboard = "https://platform.deepseek.com/usage"
     let dsModels = (dailyStats?.models ?? []).filter { $0.model.providerID == "deepseek" }
@@ -1465,21 +1524,25 @@ public enum ProviderFormatter {
 
     if let info = balance?.balanceInfos?.first {
       let currencySymbol = info.currency == "USD" ? "$" : (info.currency == "CNY" ? "¥" : "\(info.currency) ")
-      let primary = "ยอดคงเหลือ \(currencySymbol)\(info.totalBalance)"
+      let primary = language == .th
+        ? "ยอดคงเหลือ \(currencySymbol)\(info.totalBalance)"
+        : "Balance \(currencySymbol)\(info.totalBalance)"
       var parts: [String] = []
       if let topped = info.toppedUpBalance, !topped.isEmpty {
-        parts.append("เติมเงิน \(currencySymbol)\(topped)")
+        parts.append(language == .th ? "เติมเงิน \(currencySymbol)\(topped)" : "Top-up \(currencySymbol)\(topped)")
       }
       if let granted = info.grantedBalance, !granted.isEmpty, granted != "0.00" {
-        parts.append("โบนัส \(currencySymbol)\(granted)")
+        parts.append(language == .th ? "โบนัส \(currencySymbol)\(granted)" : "Bonus \(currencySymbol)\(granted)")
       }
       if tokensToday > 0 {
-        parts.append("วันนี้ \(ContextMath.compactCount(tokensToday)) tokens")
+        parts.append(language == .th ? "วันนี้ \(ContextMath.compactCount(tokensToday)) tokens" : "Today \(ContextMath.compactCount(tokensToday)) tokens")
       }
       return ProviderCardDisplay(
         id: "deepseek",
         name: "DeepSeek API",
-        statusBadge: balance?.isAvailable == false ? "เครดิตหมด" : "เชื่อมต่อแล้ว",
+        statusBadge: balance?.isAvailable == false
+          ? (language == .th ? "เครดิตหมด" : "No credit")
+          : (language == .th ? "เชื่อมต่อแล้ว" : "Connected"),
         isOnline: balance?.isAvailable ?? true,
         primaryMetric: primary,
         secondaryMetric: parts.isEmpty ? nil : parts.joined(separator: " · "),
@@ -1488,15 +1551,17 @@ public enum ProviderFormatter {
     }
 
     let primary = tokensToday > 0
-      ? "ใช้ผ่าน OpenCode วันนี้ \(ContextMath.compactCount(tokensToday)) tokens"
-      : "มี API Key พร้อมใช้งานใน OpenCode"
+      ? (language == .th
+          ? "ใช้ผ่าน OpenCode วันนี้ \(ContextMath.compactCount(tokensToday)) tokens"
+          : "Used via OpenCode today: \(ContextMath.compactCount(tokensToday)) tokens")
+      : (language == .th ? "มี API Key พร้อมใช้งานใน OpenCode" : "API key ready in OpenCode")
     return ProviderCardDisplay(
       id: "deepseek",
       name: "DeepSeek API",
-      statusBadge: "มี API Key",
+      statusBadge: language == .th ? "มี API Key" : "API key set",
       isOnline: true,
       primaryMetric: primary,
-      secondaryMetric: "ดูยอดเครดิตและ Usage เพิ่มเติมใน DeepSeek Platform",
+      secondaryMetric: language == .th ? "ดูยอดเครดิตและ Usage เพิ่มเติมใน DeepSeek Platform" : "View credit and usage in DeepSeek Platform",
       dashboardURL: dashboard
     )
   }
@@ -1507,7 +1572,8 @@ public enum ProviderFormatter {
     providerIDs: [String],
     dashboardURL: String,
     hasCredential: Bool,
-    dailyStats: SessionStatsInfo?
+    dailyStats: SessionStatsInfo?,
+    language: DisplayLanguage = .th
   ) -> ProviderCardDisplay? {
     let matched = (dailyStats?.models ?? []).filter { row in
       guard let pid = row.model.providerID?.lowercased() else { return false }
@@ -1520,21 +1586,27 @@ public enum ProviderFormatter {
     let primary: String
     if tokensToday > 0 {
       if costToday > 0 {
-        primary = String(format: "วันนี้ %@ tokens ($%.4f)", ContextMath.compactCount(tokensToday), costToday)
+        primary = String(format: language == .th ? "วันนี้ %@ tokens ($%.4f)" : "Today %@ tokens ($%.4f)", ContextMath.compactCount(tokensToday), costToday)
       } else {
-        primary = "ใช้ผ่าน OpenCode วันนี้ \(ContextMath.compactCount(tokensToday)) tokens"
+        primary = language == .th
+          ? "ใช้ผ่าน OpenCode วันนี้ \(ContextMath.compactCount(tokensToday)) tokens"
+          : "Used via OpenCode today: \(ContextMath.compactCount(tokensToday)) tokens"
       }
     } else {
-      primary = "พร้อมใช้งาน (วันนี้ยังไม่ได้เรียกผ่าน OpenCode)"
+      primary = language == .th
+        ? "พร้อมใช้งาน (วันนี้ยังไม่ได้เรียกผ่าน OpenCode)"
+        : "Ready (no calls today via OpenCode)"
     }
 
     return ProviderCardDisplay(
       id: id,
       name: name,
-      statusBadge: hasCredential ? "มี API Key" : "ใช้งานวันนี้",
+      statusBadge: hasCredential
+        ? (language == .th ? "มี API Key" : "API key set")
+        : (language == .th ? "ใช้งานวันนี้" : "Used today"),
       isOnline: true,
       primaryMetric: primary,
-      secondaryMetric: "ดูเครดิตและขีดจำกัดการใช้งานแบบละเอียดใน Dashboard",
+      secondaryMetric: language == .th ? "ดูเครดิตและขีดจำกัดการใช้งานแบบละเอียดใน Dashboard" : "View credits and limits in Dashboard",
       dashboardURL: dashboardURL
     )
   }
@@ -1544,7 +1616,8 @@ public enum QuotaFormatter {
   public static func parse(
     from data: Data,
     now: Date = Date(),
-    timeZone: TimeZone = .current
+    timeZone: TimeZone = .current,
+    language: DisplayLanguage = .th
   ) -> ParsedQuota? {
     if let decoded = try? JSONDecoder().decode(UsageLimitsResponse.self, from: data),
        let info = decoded.data
@@ -1552,9 +1625,9 @@ public enum QuotaFormatter {
       var meters: [QuotaMeterDisplay] = []
 
       if let go = info.go {
-        meters.append(makeGoMeter(id: "rolling", label: "Rolling", meter: go.rolling, now: now, timeZone: timeZone))
-        meters.append(makeGoMeter(id: "weekly", label: "Weekly", meter: go.weekly, now: now, timeZone: timeZone))
-        meters.append(makeGoMeter(id: "monthly", label: "Monthly", meter: go.monthly, now: now, timeZone: timeZone))
+        meters.append(makeGoMeter(id: "rolling", label: "Rolling", meter: go.rolling, now: now, timeZone: timeZone, language: language))
+        meters.append(makeGoMeter(id: "weekly", label: "Weekly", meter: go.weekly, now: now, timeZone: timeZone, language: language))
+        meters.append(makeGoMeter(id: "monthly", label: "Monthly", meter: go.monthly, now: now, timeZone: timeZone, language: language))
       }
 
       for (idx, budget) in info.budgets.enumerated() {
@@ -1564,7 +1637,7 @@ public enum QuotaFormatter {
           : 0
         let pctUsed = max(0, min(100, 100 - pctLeft))
         let resetDate = Date(timeIntervalSince1970: budget.resetsAt / 1000.0)
-        let resetText = ContextMath.formatResetCountdown(until: resetDate, now: now, timeZone: timeZone)
+        let resetText = ContextMath.formatResetCountdown(until: resetDate, now: now, timeZone: timeZone, language: language)
         let label = info.budgets.count == 1 ? "Budget" : "Budget #\(idx + 1)"
         meters.append(
           QuotaMeterDisplay(
@@ -1573,7 +1646,7 @@ public enum QuotaFormatter {
             remainingPercent: pctLeft,
             usedPercent: pctUsed,
             limited: remainingUSD <= 0 && budget.limit > 0,
-            remainingText: String(format: "เหลือ $%.2f / $%.2f (%d%%)", remainingUSD, budget.limit, pctLeft),
+            remainingText: String(format: language == .th ? "เหลือ $%.2f / $%.2f (%d%%)" : "$%.2f left of $%.2f (%d%%)", remainingUSD, budget.limit, pctLeft),
             resetText: resetText,
             resetsAt: resetDate
           )
@@ -1613,14 +1686,14 @@ public enum QuotaFormatter {
       let usedPct = max(0, min(100, Int(percentDouble.rounded())))
       let leftPct = max(0, min(100, 100 - usedPct))
       let resetDate = (meter["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000.0) }
-      let resetText = resetDate.map { ContextMath.formatResetCountdown(until: $0, now: now, timeZone: timeZone) } ?? "—"
+      let resetText = resetDate.map { ContextMath.formatResetCountdown(until: $0, now: now, timeZone: timeZone, language: language) } ?? "—"
       return QuotaMeterDisplay(
         id: key,
         label: key,
         remainingPercent: leftPct,
         usedPercent: usedPct,
         limited: (meter["limited"] as? Bool) ?? (leftPct == 0),
-        remainingText: "เหลือ \(leftPct)%",
+        remainingText: language == .th ? "เหลือ \(leftPct)%" : "\(leftPct)% left",
         resetText: resetText,
         resetsAt: resetDate
       )
@@ -1641,13 +1714,16 @@ public enum QuotaFormatter {
     label: String,
     meter: UsageLimitsMeter,
     now: Date,
-    timeZone: TimeZone
+    timeZone: TimeZone,
+    language: DisplayLanguage = .th
   ) -> QuotaMeterDisplay {
     let usedPct = max(0, min(100, Int(meter.percent.rounded())))
     let leftPct = max(0, min(100, 100 - usedPct))
     let resetDate = Date(timeIntervalSince1970: meter.resetsAt / 1000.0)
-    let resetText = ContextMath.formatResetCountdown(until: resetDate, now: now, timeZone: timeZone)
-    let remainingText = meter.limited ? "เต็มโควต้า (0%)" : "เหลือ \(leftPct)% (ใช้ไป \(usedPct)%)"
+    let resetText = ContextMath.formatResetCountdown(until: resetDate, now: now, timeZone: timeZone, language: language)
+    let remainingText = meter.limited
+      ? (language == .th ? "เต็มโควต้า (0%)" : "Quota full (0%)")
+      : (language == .th ? "เหลือ \(leftPct)% (ใช้ไป \(usedPct)%)" : "\(leftPct)% left (\(usedPct)% used)")
     return QuotaMeterDisplay(
       id: id,
       label: label,
