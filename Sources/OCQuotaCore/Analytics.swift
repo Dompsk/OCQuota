@@ -15,19 +15,22 @@ public struct BudgetStatus: Equatable, Sendable {
   public let usedPercent: Int
   public let remainingUSD: Double
   public let level: BudgetAlertLevel
+  public let projectedMonthEndUSD: Double?
 
   public init(
     spentUSD: Double,
     limitUSD: Double,
     usedPercent: Int,
     remainingUSD: Double,
-    level: BudgetAlertLevel
+    level: BudgetAlertLevel,
+    projectedMonthEndUSD: Double? = nil
   ) {
     self.spentUSD = spentUSD
     self.limitUSD = limitUSD
     self.usedPercent = usedPercent
     self.remainingUSD = remainingUSD
     self.level = level
+    self.projectedMonthEndUSD = projectedMonthEndUSD
   }
 }
 
@@ -63,6 +66,23 @@ public enum BudgetEvaluator {
       remainingUSD: remaining,
       level: level
     )
+  }
+
+  /// Linear projection of month-end spend from the average daily spend so far.
+  /// Returns nil when no budget is set, nothing was spent, or it is too early
+  /// in the month (< day 3) for the projection to mean anything.
+  public static func forecast(
+    spentUSD: Double,
+    limitUSD: Double,
+    now: Date = Date(),
+    timeZone: TimeZone = .current
+  ) -> Double? {
+    guard limitUSD > 0, spentUSD > 0 else { return nil }
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = timeZone
+    let day = cal.component(.day, from: now)
+    guard day >= 3, let range = cal.range(of: .day, in: .month, for: now) else { return nil }
+    return spentUSD * Double(range.count) / Double(day)
   }
 
   public static func monthKey(for date: Date, timeZone: TimeZone = .current) -> String {
@@ -132,6 +152,27 @@ public enum UsageReportExporter {
       public let status: String
       public let online: Bool
       public let metric: String
+      public let remainingPercent: Int?
+      public let resetText: String?
+    }
+
+    public struct QuotaMeterEntry: Encodable, Sendable {
+      public let id: String
+      public let label: String
+      public let remainingPercent: Int
+      public let usedPercent: Int
+      public let remainingText: String
+      public let resetText: String
+      public let resetsAt: String?
+    }
+
+    public struct ToolEntry: Encodable, Sendable {
+      public let id: String
+      public let name: String
+      public let status: String
+      public let online: Bool
+      public let detail: String
+      public let remainingPercent: Int?
     }
 
     public let exportedAt: String
@@ -142,6 +183,8 @@ public enum UsageReportExporter {
     public let dailyModels: [ModelEntry]
     public let weeklyActivity: [ActivityEntry]
     public let providers: [ProviderEntry]
+    public let quotaMeters: [QuotaMeterEntry]
+    public let externalTools: [ToolEntry]
   }
 
   public static func defaultFilename(format: String, now: Date = Date(), timeZone: TimeZone = .current) -> String {
@@ -253,10 +296,42 @@ public enum UsageReportExporter {
       )
     }
 
+    // 5. Quota meters
+    for meter in snapshot.quotaMeters {
+      lines.append(
+        csvRow([
+          "quota_meter",
+          meter.id,
+          meter.label,
+          "",
+          "0",
+          "0",
+          "0.0000",
+          "used=\(meter.usedPercent)% remaining=\(meter.remainingPercent)% \(meter.remainingText) · \(meter.resetText)",
+        ])
+      )
+    }
+
+    // 6. External tools
+    for tool in snapshot.externalTools {
+      lines.append(
+        csvRow([
+          "tool",
+          tool.id,
+          tool.name,
+          tool.isRunning ? "running" : "installed",
+          "0",
+          "0",
+          "0.0000",
+          tool.remainingPercent.map { "remaining=\($0)% \(tool.detail)" } ?? tool.detail,
+        ])
+      )
+    }
+
     return lines.joined(separator: "\n") + "\n"
   }
 
-  public static func makeJSON(from snapshot: UsageSnapshot, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+  public static func makeJSON(from snapshot: UsageSnapshot, now: Date = Date(), timeZone: TimeZone = .current, appVersion: String = "unknown") -> String {
     let iso = ISO8601DateFormatter()
     iso.timeZone = timeZone
 
@@ -288,7 +363,7 @@ public enum UsageReportExporter {
 
     let payload = ExportReportPayload(
       exportedAt: iso.string(from: now),
-      version: "3.0.0",
+      version: appVersion,
       context: ExportReportPayload.ContextSection(
         sessionName: snapshot.sessionName,
         modelName: snapshot.modelName,
@@ -318,7 +393,30 @@ public enum UsageReportExporter {
           name: $0.name,
           status: $0.statusBadge,
           online: $0.isOnline,
-          metric: $0.primaryMetric
+          metric: $0.primaryMetric,
+          remainingPercent: $0.progressRemainingPercent,
+          resetText: $0.resetText
+        )
+      },
+      quotaMeters: snapshot.quotaMeters.map {
+        ExportReportPayload.QuotaMeterEntry(
+          id: $0.id,
+          label: $0.label,
+          remainingPercent: $0.remainingPercent,
+          usedPercent: $0.usedPercent,
+          remainingText: $0.remainingText,
+          resetText: $0.resetText,
+          resetsAt: $0.resetsAt.map { iso.string(from: $0) }
+        )
+      },
+      externalTools: snapshot.externalTools.map {
+        ExportReportPayload.ToolEntry(
+          id: $0.id,
+          name: $0.name,
+          status: $0.statusBadge,
+          online: $0.isRunning,
+          detail: $0.detail,
+          remainingPercent: $0.remainingPercent
         )
       }
     )
