@@ -1,6 +1,6 @@
-# OCQuota — Project Overview (v3.2)
+# OCQuota — Project Overview (v3.4.0)
 
-เอกสารสรุปสถาปัตยกรรมโปรเจกต์ **OCQuota (v3.2)**: แอป macOS Menu Bar แบบ Native (Swift 6 / AppKit + SwiftUI) สำหรับติดตาม **โทเค็น Context, Burn Rate, Cache Hit %, กราฟ 7 วัน, งบรายเดือน, เวลารีเซ็ต (Reset), โควต้า Multi-Provider, AI Coding Tools และคู่มือเปรียบเทียบโมเดล Antigravity**
+เอกสารสรุปสถาปัตยกรรมโปรเจกต์ **OCQuota (v3.4.0)**: แอป macOS Menu Bar แบบ Native (Swift 6 / AppKit + SwiftUI) สำหรับติดตาม **โทเค็น Context, Burn Rate, Cache Hit %, กราฟ 7 วัน, งบรายเดือน, เวลารีเซ็ต (Reset), โควต้า Multi-Provider, AI Coding Tools และคู่มือเปรียบเทียบโมเดล Antigravity**
 
 ## โครงสร้างโปรเจกต์
 

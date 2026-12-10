@@ -16,7 +16,7 @@
 
 ---
 
-## ✨ Features (v3.3)
+## ✨ Features (v3.4)
 
 - **Minimal Menu Bar Ring, Global Hotkey & Hover Unfurl (`boring.notch` style)**
   - Clean minimal readout with a crisp **mini circular progress ring** (`◯ 78%`, `OC 78%`, or `OC 778k · 78%`), or **hide from menu bar completely** and summon anytime with **`⌥ + ⇧ + O`** (zero Accessibility permissions required).

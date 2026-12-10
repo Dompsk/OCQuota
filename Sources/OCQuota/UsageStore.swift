@@ -119,7 +119,7 @@ final class UsageStore: ObservableObject {
   static let antigravityModelOptions = AntigravityModelGuideItem.allModels.map(\.name)
   static let budgetPresetOptions: [Double] = [0, 10, 20, 50, 100, 200]
   static let agQuotaReferencePresets: [Int] = [40, 80, 150, 300]
-  static let appVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.3.0"
+  static let appVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.4.0"
 
   @Published private(set) var snapshot: UsageSnapshot
   @Published private(set) var historyPoints: [HistoryChartPoint] = []
