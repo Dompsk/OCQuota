@@ -74,7 +74,9 @@ struct QuotaPopoverView: View {
             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .rounded))
             .foregroundStyle(isSelected ? .white : .secondary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 2)
+            .contentShape(Rectangle())
             .background(
               Group {
                 if isSelected {
@@ -96,7 +98,11 @@ struct QuotaPopoverView: View {
             )
         }
         .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
+        .contentShape(Rectangle())
         .focusEffectDisabled()
+        .keyboardShortcut(tab == .opencode ? "1" : "2", modifiers: .command)
+        .accessibilityLabel(Text(tab.label(for: store.language)))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
       }
     }
     .padding(3)
@@ -187,6 +193,10 @@ struct QuotaPopoverView: View {
           .foregroundStyle(.secondary)
       }
 
+      if store.scanAntigravity {
+        compactAntigravitySection
+      }
+
       HStack(spacing: 8) {
         if let orCard = snap.providers.first(where: { $0.id == "openrouter" && $0.isOnline }),
            let pct = orCard.progressRemainingPercent
@@ -205,6 +215,134 @@ struct QuotaPopoverView: View {
         Spacer(minLength: 4)
       }
       .padding(.horizontal, 2)
+    }
+  }
+
+  private var compactAntigravitySection: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Button {
+        store.toggleCompactAGDetail()
+      } label: {
+        HStack(spacing: 5) {
+          Text("AG \(store.agPercentDisplayShort)")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+          Text(store.agStatus.resetText)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+          Spacer()
+          Image(systemName: store.compactShowAGDetail ? "chevron.up" : "chevron.down")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(store.t("รายละเอียด Antigravity", "Antigravity details"))
+
+      if store.compactShowAGDetail {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(spacing: 4) {
+            Text(store.agSelectedModel)
+              .font(.caption.weight(.semibold))
+            if let model = snap.antigravityActivity.detectedModel, !model.isEmpty {
+              Text("· \(model)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+            Spacer()
+            Text("\(store.agQuotaEstimate.turnsUsedInWindow)/\(store.agQuotaEstimate.referenceTurns)")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
+          }
+
+          progressBar(
+            ratio: Double(store.agQuotaEstimate.percent) / 100.0,
+            tint: quotaColor(remainingPercent: store.agQuotaEstimate.percent, limited: store.agQuotaEstimate.percent == 0)
+          )
+
+          HStack(spacing: 6) {
+            Button(store.t("เริ่มรอบ 5 ชม.", "Start 5h window")) {
+              store.startAntigravity5hWindow()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            Button(store.t("ใช้เวลาอัตโนมัติ", "Auto")) {
+              store.resetAntigravityToAuto()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(store.agManualResetAt == nil)
+
+            Button(store.t("เปิด Antigravity", "Open Antigravity")) {
+              store.openAntigravityApp()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+          }
+
+          HStack(spacing: 6) {
+            DatePicker(
+              store.t("รีเซ็ตเวลา", "Reset time"),
+              selection: $store.agPickerDate,
+              displayedComponents: [.hourAndMinute]
+            )
+            .labelsHidden()
+            .controlSize(.mini)
+
+            Button(store.t("ตั้งเวลา", "Set time")) {
+              store.applyAntigravityPickerTime()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            Spacer()
+
+            Picker(store.t("รอบอ้างอิง", "Reference"), selection: $store.agQuotaReferenceTurns) {
+              ForEach(UsageStore.agQuotaReferencePresets, id: \.self) { preset in
+                Text("\(preset)").tag(preset)
+              }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.mini)
+            .onChange(of: store.agQuotaReferenceTurns) { _, newValue in
+              store.setAntigravityQuotaReferenceTurns(newValue)
+            }
+          }
+
+          HStack(spacing: 6) {
+            Text(store.t("ตั้ง % คงเหลือเอง", "Set remaining %"))
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            ForEach([100, 75, 50, 25], id: \.self) { pct in
+              Button("\(pct)%") {
+                store.setAntigravityManualPercent(pct)
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.mini)
+              .disabled(store.agManualRemainingPercent == pct)
+            }
+            if store.agManualRemainingPercent != nil {
+              Button(store.t("ล้าง", "Clear")) {
+                store.setAntigravityManualPercent(nil)
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.mini)
+            }
+          }
+        }
+        .padding(10)
+        .background(glassSurfaceBackground(cornerRadius: 12))
+      }
     }
   }
 
@@ -287,6 +425,7 @@ struct QuotaPopoverView: View {
         }
         .buttonStyle(BouncyButtonStyle())
         .focusEffectDisabled()
+        .accessibilityLabel(Text(store.menuDropdownCompact ? store.t("ขยายหน้าต่างเต็ม", "Expand view") : store.t("ย่อหน้าต่างให้กะทัดรัด", "Compact view")))
         .help(store.menuDropdownCompact ? store.t("ขยายหน้าต่างเต็ม", "Expand view") : store.t("ย่อหน้าต่างให้กะทัดรัด", "Compact view"))
       }
       Button {
@@ -313,6 +452,7 @@ struct QuotaPopoverView: View {
       }
       .buttonStyle(BouncyButtonStyle())
       .focusEffectDisabled()
+      .accessibilityLabel(Text(store.t("ตั้งค่า OCQuota", "OCQuota Settings")))
       .help(store.t("ตั้งค่า OCQuota", "OCQuota Settings"))
     }
   }
@@ -473,6 +613,12 @@ struct QuotaPopoverView: View {
           }
           if let tokens = snap.lastTokens, let cacheHit = ContextMath.cacheHitPercent(tokens: tokens), cacheHit > 0 {
             let isBlack = store.popoverTheme == .blackGlass
+            if tokens.cache.read > 0 {
+              Text("\(store.t("Cache ประหยัด", "Cache saved")) \(ContextMath.compactCount(tokens.cache.read))")
+                .font(.caption2)
+                .foregroundStyle(isBlack ? Color.white.opacity(0.68) : .secondary)
+                .monospacedDigit()
+            }
             Text("Cache Hit \(cacheHit)%")
               .font(.caption2.weight(.medium))
               .foregroundStyle(isBlack ? Color.white.opacity(0.80) : .mint)
@@ -558,6 +704,29 @@ struct QuotaPopoverView: View {
   }
 
   private var sessionSwitcherRow: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      if snap.availableSessions.count > 8 {
+        TextField(store.t("ค้นหา session หรือโมเดล…", "Search sessions or models…"), text: $store.sessionSearchText)
+          .textFieldStyle(.roundedBorder)
+          .controlSize(.small)
+          .accessibilityLabel(Text(store.t("ค้นหา session", "Search sessions")))
+      }
+      sessionSwitcherMenu
+    }
+  }
+
+  private var filteredSessions: [SessionChoice] {
+    // The search field is only shown with many sessions; never let a stale
+    // query hide sessions when the field itself is not visible.
+    guard snap.availableSessions.count > 8 else { return snap.availableSessions }
+    let query = store.sessionSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty else { return snap.availableSessions }
+    return snap.availableSessions.filter {
+      $0.title.localizedCaseInsensitiveContains(query) || $0.modelID.localizedCaseInsensitiveContains(query)
+    }
+  }
+
+  private var sessionSwitcherMenu: some View {
     Menu {
       Button {
         store.selectSession(nil)
@@ -568,7 +737,7 @@ struct QuotaPopoverView: View {
         )
       }
       Divider()
-      ForEach(snap.availableSessions) { item in
+      ForEach(filteredSessions) { item in
         Button {
           store.selectSession(item.id)
         } label: {
@@ -704,6 +873,12 @@ struct QuotaPopoverView: View {
               tint: budgetColor(budget.level)
             )
           }
+          if budget.level != .disabled, let projected = budget.projectedMonthEndUSD {
+            Text(String(format: store.t("คาดการณ์สิ้นเดือน: $%.2f%@", "Projected month-end: $%.2f%@"), projected, projected > budget.limitUSD ? store.t(" (เกินงบ!)", " (over budget!)") : ""))
+              .font(.caption2)
+              .foregroundStyle(projected > budget.limitUSD ? budgetColor(.exceeded100) : .secondary)
+              .monospacedDigit()
+          }
         }
       }
 
@@ -728,6 +903,12 @@ struct QuotaPopoverView: View {
       if !daily.weeklyActivity.isEmpty {
         Divider().opacity(0.4)
         weeklyBarChart(daily.weeklyActivity)
+      }
+
+      if !store.historyPoints.isEmpty,
+         store.historyPoints.contains(where: { $0.tokens > 0 || $0.steps > 0 }) {
+        Divider().opacity(0.4)
+        history30BarChart(store.historyPoints)
       }
 
       HStack(spacing: 4) {
@@ -798,6 +979,53 @@ struct QuotaPopoverView: View {
     }
   }
 
+  private func history30BarChart(_ points: [HistoryChartPoint]) -> some View {
+    let useTokens = points.contains { $0.tokens > 0 }
+    let maxValue = max(1, (useTokens ? points.map(\.tokens).max() : points.map(\.steps).max()) ?? 1)
+    let totalValue = points.reduce(0) { $0 + (useTokens ? $1.tokens : $1.steps) }
+    let isBlack = store.popoverTheme == .blackGlass
+
+    return VStack(alignment: .leading, spacing: 5) {
+      HStack {
+        Text(store.t("กิจกรรม 30 วันล่าสุด", "Last 30 Days"))
+          .font(.caption2.weight(.medium))
+          .foregroundStyle(.secondary)
+        Spacer()
+        Text("\(ContextMath.compactCount(totalValue)) \(useTokens ? "tokens" : "steps")")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+          .monospacedDigit()
+      }
+
+      HStack(alignment: .bottom, spacing: 2) {
+        ForEach(Array(points.enumerated()), id: \.element.id) { idx, pt in
+          let value = useTokens ? pt.tokens : pt.steps
+          let ratio = Double(value) / Double(maxValue)
+          let barHeight = value > 0 ? max(4.0, ratio * 34.0) : 3.0
+          let showLabel = idx % 5 == 4 || pt.isToday
+          VStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+              .fill(
+                pt.isToday
+                  ? (isBlack ? Color.white.opacity(0.90) : Color.green.opacity(0.9))
+                  : (value > 0
+                      ? (isBlack ? Color.white.opacity(0.42) : Color.blue.opacity(0.65))
+                      : Color.primary.opacity(0.12))
+              )
+              .frame(height: barHeight)
+            Text(showLabel ? pt.shortLabel : " ")
+              .font(.system(size: 8, weight: pt.isToday ? .bold : .regular))
+              .foregroundStyle(pt.isToday ? .primary : .secondary)
+              .lineLimit(1)
+          }
+          .frame(maxWidth: .infinity)
+          .help("\(pt.date): \(ContextMath.grouped(pt.tokens)) tokens · \(pt.steps) steps")
+        }
+      }
+      .frame(height: 54, alignment: .bottom)
+    }
+  }
+
   // MARK: - Tab 2: Providers
 
   private var providersTabContent: some View {
@@ -854,6 +1082,55 @@ struct QuotaPopoverView: View {
               HStack {
                 Spacer()
                 Button(store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
+                  openURL(urlStr)
+                }
+                .buttonStyle(.link)
+                .font(.caption2)
+              }
+            }
+          }
+          .padding(10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(glassSurfaceBackground(cornerRadius: 12))
+        }
+      }
+
+      if !snap.externalTools.isEmpty {
+        Text(store.t("เครื่องมือในเครื่อง", "Local Tools"))
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+          .padding(.top, 2)
+
+        ForEach(snap.externalTools) { tool in
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center) {
+              Text(tool.name)
+                .font(.subheadline.weight(.semibold))
+              Spacer()
+              smallBadge(tool.statusBadge, active: tool.isRunning)
+            }
+
+            Text(tool.detail)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+              .monospacedDigit()
+
+            if let pct = tool.remainingPercent {
+              progressBar(
+                ratio: Double(pct) / 100.0,
+                tint: quotaColor(remainingPercent: pct, limited: pct == 0)
+              )
+              Text(store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(quotaColor(remainingPercent: pct, limited: pct == 0))
+                .monospacedDigit()
+            }
+
+            if let urlStr = tool.dashboardURL {
+              HStack {
+                Spacer()
+                Button(tool.dashboardLabel.map { store.t("เปิด \($0) ↗", "Open \($0) ↗") } ?? store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
                   openURL(urlStr)
                 }
                 .buttonStyle(.link)
