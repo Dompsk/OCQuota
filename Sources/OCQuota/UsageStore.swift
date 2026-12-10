@@ -4,6 +4,116 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Throttled, thread-safe cache for the external-tool filesystem scan.
+private final class ThrottledToolScanner: @unchecked Sendable {
+  private let lock = NSLock()
+  private let interval: TimeInterval
+  private var lastRun: Date = .distantPast
+  private var cachedVersion: String?
+  private var cachedLanguage: DisplayLanguage = .th
+  private var cached: [ExternalToolDisplay] = []
+
+  init(interval: TimeInterval = 30) {
+    self.interval = interval
+  }
+
+  func scan(openCodeVersion version: String?, now: Date, language: DisplayLanguage = .th) -> [ExternalToolDisplay] {
+    lock.lock()
+    let stale = now.timeIntervalSince(lastRun) >= interval || cachedVersion != version || cachedLanguage != language
+    if !stale {
+      let result = cached
+      lock.unlock()
+      return result
+    }
+    lock.unlock()
+
+    let result = LocalToolInspector.scan(openCodeVersion: version, language: language)
+
+    lock.lock()
+    cached = result
+    cachedVersion = version
+    cachedLanguage = language
+    lastRun = now
+    lock.unlock()
+    return result
+  }
+
+  func invalidate() {
+    lock.lock()
+    lastRun = .distantPast
+    lock.unlock()
+  }
+}
+
+/// Throttled, thread-safe cache for the Antigravity transcript scan.
+private final class ThrottledAntigravityScanner: @unchecked Sendable {
+  private let lock = NSLock()
+  private let interval: TimeInterval
+  private var lastRun: Date = .distantPast
+  private var cachedLanguage: DisplayLanguage = .th
+  private var cached = AntigravityActivityInfo()
+
+  init(interval: TimeInterval = 20) {
+    self.interval = interval
+  }
+
+  func scan(now: Date, language: DisplayLanguage = .th) -> AntigravityActivityInfo {
+    lock.lock()
+    if now.timeIntervalSince(lastRun) < interval && cachedLanguage == language {
+      let result = cached
+      lock.unlock()
+      return result
+    }
+    lock.unlock()
+
+    let result = LocalToolInspector.scanAntigravityActivity(now: now, language: language)
+
+    lock.lock()
+    cached = result
+    cachedLanguage = language
+    lastRun = now
+    lock.unlock()
+    return result
+  }
+
+  func invalidate() {
+    lock.lock()
+    lastRun = .distantPast
+    lock.unlock()
+  }
+}
+
+private let throttledToolScanner = ThrottledToolScanner(interval: 30)
+private let throttledAntigravityScanner = ThrottledAntigravityScanner(interval: 20)
+
+/// Thread-safe mirror of the scan toggles so the loader's @Sendable closures can read them.
+private final class ScanSettingsHolder: @unchecked Sendable {
+  private let lock = NSLock()
+  private var extEnabled = true
+  private var agEnabled = true
+
+  var isExternalToolsEnabled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return extEnabled
+  }
+
+  var isAntigravityEnabled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return agEnabled
+  }
+
+  func update(ext: Bool? = nil, ag: Bool? = nil) {
+    lock.lock()
+    defer { lock.unlock() }
+    if let ext { extEnabled = ext }
+    if let ag { agEnabled = ag }
+  }
+}
+
+private let scanSettings = ScanSettingsHolder()
+
 @MainActor
 final class UsageStore: ObservableObject {
   static let antigravityModelOptions = AntigravityModelGuideItem.allModels.map(\.name)
@@ -12,9 +122,12 @@ final class UsageStore: ObservableObject {
   static let appVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.3.0"
 
   @Published private(set) var snapshot: UsageSnapshot
+  @Published private(set) var historyPoints: [HistoryChartPoint] = []
   @Published private(set) var isRefreshing: Bool = false
   @Published private(set) var selectedSessionID: String? = nil
   @Published var selectedTab: PopoverTab = .opencode
+  @Published var sessionSearchText: String = ""
+  @Published private(set) var diagnosticsStatusMessage: String? = nil
   @Published var language: AppLanguage
   @Published private(set) var sseConnected: Bool = false
   @Published var menuDropdownShown: Bool = false
@@ -43,6 +156,13 @@ final class UsageStore: ObservableObject {
   var onGlobalHotkeyEnabledChanged: ((Bool) -> Void)?
   @Published var menuBarDisplayMode: MenuBarDisplayMode
   @Published var notifyLowContext: Bool
+  @Published var notifyProviderQuota: Bool
+  @Published var providerQuotaThresholdPercent: Int
+  @Published var notifyBudget: Bool
+  @Published var scanExternalTools: Bool
+  @Published var scanAntigravity: Bool
+  /// Draft text for the custom-budget field in Settings (not persisted directly).
+  @Published var budgetDraftText: String = ""
   @Published private(set) var launchAtLogin: Bool
   @Published private(set) var copiedCompact: Bool = false
 
@@ -68,17 +188,27 @@ final class UsageStore: ObservableObject {
   @Published private(set) var agStatus: AntigravityStatusSummary
   @Published private(set) var agQuotaEstimate: AntigravityQuotaEstimate
 
-  /// Skip unused external-tool & Antigravity filesystem scans at runtime to keep refreshes fast and battery-friendly.
+  /// Re-enabled external-tool & Antigravity filesystem scans, but throttled/cached so refreshes stay fast.
   private let loader = UsageLoader(
-    toolScanner: { _ in [] },
-    antigravityScanner: { _ in AntigravityActivityInfo() }
+    toolScanner: { version, language in
+      scanSettings.isExternalToolsEnabled
+        ? throttledToolScanner.scan(openCodeVersion: version, now: Date(), language: language)
+        : []
+    },
+    antigravityScanner: { now, language in
+      scanSettings.isAntigravityEnabled
+        ? throttledAntigravityScanner.scan(now: now, language: language)
+        : AntigravityActivityInfo()
+    }
   )
+  private let historyStore = UsageHistoryStore()
   private var eventWatcher: OpenCodeEventWatcher?
   private var responseStartedAt: Date?
   private var responseTickTask: Task<Void, Never>?
   private var refreshGeneration = 0
   private var lastStateFingerprint = LocalOpenCodeStateReader.stateFingerprint()
   private var lastLowContextNotifiedSessionID: String?
+  private var lastHistoryRecordAt: Date = .distantPast
 
   private let languageKey = "OCQuota.language"
   private let menuDropdownCompactKey = "OCQuota.menuDropdownCompact"
@@ -94,6 +224,11 @@ final class UsageStore: ObservableObject {
   private let budgetNotified100Key = "OCQuota.budgetNotified100Month"
   private let menuModeKey = "OCQuota.menuBarDisplayMode"
   private let lowCtxNotifyKey = "OCQuota.notifyLowContext"
+  private let providerQuotaNotifyKey = "OCQuota.notifyProviderQuota"
+  private let providerQuotaThresholdKey = "OCQuota.providerQuotaThresholdPercent"
+  private let budgetNotifyKey = "OCQuota.notifyBudget"
+  private let scanToolsKey = "OCQuota.scanExternalTools"
+  private let scanAGKey = "OCQuota.scanAntigravity"
   private let agModelKey = "OCQuota.agSelectedModel"
   private let agResetKey = "OCQuota.agManualResetAt"
   private let agPercentKey = "OCQuota.agManualRemainingPercent"
@@ -118,21 +253,36 @@ final class UsageStore: ObservableObject {
   }
 
   var budgetStatus: BudgetStatus {
-    BudgetEvaluator.evaluate(spentUSD: monthlySpendUSD, limitUSD: monthlyBudgetUSD)
+    let base = BudgetEvaluator.evaluate(spentUSD: monthlySpendUSD, limitUSD: monthlyBudgetUSD)
+    return BudgetStatus(
+      spentUSD: base.spentUSD,
+      limitUSD: base.limitUSD,
+      usedPercent: base.usedPercent,
+      remainingUSD: base.remainingUSD,
+      level: base.level,
+      projectedMonthEndUSD: BudgetEvaluator.forecast(spentUSD: base.spentUSD, limitUSD: base.limitUSD)
+    )
   }
 
   var menuBarTitle: String {
     if snapshot.errorMessage != nil {
       return "!"
     }
-    if snapshot.limit <= 0 {
-      return menuBarDisplayMode == .percentOnly ? "—" : snapshot.title
-    }
+    // AG/Provider modes must work even when there is no OpenCode session
+    // (limit == 0), so they are resolved before the limit guard below.
     switch menuBarDisplayMode {
+    case .agPercent:
+      return "AG \(agPercentDisplayShort)"
+    case .providerPercent:
+      if let card = snapshot.providers.first(where: { $0.progressRemainingPercent != nil }),
+         let pct = card.progressRemainingPercent {
+        return "\(card.name) \(pct)%"
+      }
+      return snapshot.limit > 0 ? "\(snapshot.remainingPercent)%" : snapshot.title
     case .percentOnly:
-      return "\(snapshot.remainingPercent)%"
+      return snapshot.limit > 0 ? "\(snapshot.remainingPercent)%" : "—"
     case .compact:
-      return "OC \(snapshot.remainingPercent)%"
+      return snapshot.limit > 0 ? "OC \(snapshot.remainingPercent)%" : snapshot.title
     case .full:
       return snapshot.title
     }
@@ -158,6 +308,10 @@ final class UsageStore: ObservableObject {
     let savedAGCalTurns: Int? = defaults.object(forKey: agCalTurnsKey) != nil ? defaults.integer(forKey: agCalTurnsKey) : nil
     let savedAGRefTurns = defaults.object(forKey: agRefTurnsKey) != nil ? defaults.integer(forKey: agRefTurnsKey) : 80
     let savedAGNotify = defaults.object(forKey: agNotifyKey) != nil ? defaults.bool(forKey: agNotifyKey) : true
+    let savedProviderQuotaNotify = defaults.object(forKey: providerQuotaNotifyKey) != nil ? defaults.bool(forKey: providerQuotaNotifyKey) : true
+    let savedBudgetNotify = defaults.object(forKey: budgetNotifyKey) != nil ? defaults.bool(forKey: budgetNotifyKey) : true
+    let savedScanTools = defaults.object(forKey: scanToolsKey) != nil ? defaults.bool(forKey: scanToolsKey) : true
+    let savedScanAG = defaults.object(forKey: scanAGKey) != nil ? defaults.bool(forKey: scanAGKey) : true
 
     self.language = savedLang
     self.menuDropdownCompact = defaults.bool(forKey: menuDropdownCompactKey)
@@ -166,11 +320,19 @@ final class UsageStore: ObservableObject {
     self.hideMenuBarItem = savedHideMenuBar
     self.globalHotkeyEnabled = savedHideMenuBar ? true : savedGlobalHotkey
     self.popoverTheme = defaults.string(forKey: popoverThemeKey).flatMap(PopoverGlassTheme.init(rawValue:)) ?? .blackGlass
-    self.refreshIntervalSeconds = [10, 20, 60].contains(savedRefreshInterval) ? savedRefreshInterval : 20
-    self.lowContextThresholdPercent = [10, 15, 20, 30].contains(savedLowCtxThreshold) ? savedLowCtxThreshold : 15
+    self.refreshIntervalSeconds = [10, 20, 30, 60, 120].contains(savedRefreshInterval) ? savedRefreshInterval : 20
+    let resolvedLowContextThreshold = [5, 10, 15, 20, 25, 30, 40, 50].contains(savedLowCtxThreshold) ? savedLowCtxThreshold : 15
+    self.lowContextThresholdPercent = resolvedLowContextThreshold
+    let savedProviderQuotaThreshold = defaults.integer(forKey: providerQuotaThresholdKey)
+    self.providerQuotaThresholdPercent = (1...90).contains(savedProviderQuotaThreshold) ? savedProviderQuotaThreshold : resolvedLowContextThreshold
     self.monthlyBudgetUSD = max(0, savedBudget)
     self.menuBarDisplayMode = savedMenuMode
     self.notifyLowContext = savedLowCtxNotify
+    self.notifyProviderQuota = savedProviderQuotaNotify
+    self.notifyBudget = savedBudgetNotify
+    self.scanExternalTools = savedScanTools
+    self.scanAntigravity = savedScanAG
+    scanSettings.update(ext: savedScanTools, ag: savedScanAG)
     self.launchAtLogin = SMAppService.mainApp.status == .enabled
 
     let resolvedAGRefTurns = Self.agQuotaReferencePresets.contains(savedAGRefTurns) ? savedAGRefTurns : 80
@@ -196,7 +358,8 @@ final class UsageStore: ObservableObject {
     self.snapshot = initialSnap
     let initialAGStatus = AntigravityTracker.evaluate(
       activity: initialSnap.antigravityActivity,
-      manualResetAt: savedAGReset
+      manualResetAt: savedAGReset,
+      language: savedLang.displayLanguage
     )
     self.agStatus = initialAGStatus
     self.agQuotaEstimate = AntigravityTracker.estimateRemainingPercent(
@@ -207,6 +370,7 @@ final class UsageStore: ObservableObject {
       isResetDue: initialAGStatus.isResetDue
     )
 
+    self.historyPoints = historyStore.chartPoints(days: 30, language: savedLang.displayLanguage)
     startEventStream()
     refresh(force: true)
     checkForUpdatesIfNeeded()
@@ -223,7 +387,9 @@ final class UsageStore: ObservableObject {
         let maxTicks = max(5, self.refreshIntervalSeconds / 2)
         if fp != self.lastStateFingerprint {
           self.lastStateFingerprint = fp
-          self.refresh(force: true)
+          // With SSE live the cached endpoints are enough for model/tab
+          // switches; only bypass every cache when SSE is disconnected.
+          self.refresh(force: !self.sseConnected)
           tick = 0
         } else if tick >= maxTicks {
           tick = 0
@@ -241,9 +407,9 @@ final class UsageStore: ObservableObject {
           self?.refresh()
         }
       },
-      onActivityStateChanged: { [weak self] busy in
+      onActivityStateChanged: { [weak self] sessionID, busy in
         Task { @MainActor [weak self] in
-          self?.handleAIActivityTransition(isBusy: busy)
+          self?.handleAIActivityTransition(sessionID: sessionID, isBusy: busy)
         }
       },
       onConnectionChanged: { [weak self] connected in
@@ -258,7 +424,16 @@ final class UsageStore: ObservableObject {
 
   // MARK: - Live Response Timer
 
-  private func handleAIActivityTransition(isBusy: Bool) {
+  private func handleAIActivityTransition(sessionID: String? = nil, isBusy: Bool) {
+    // Ignore busy/idle events for other sessions so the live timer only
+    // tracks the session currently shown (manual selection wins, then Auto).
+    if let sessionID {
+      let manualID = selectedSessionID.flatMap { $0.hasPrefix("__") ? nil : $0 }
+      let snapshotID = snapshot.sessionID.flatMap { $0.hasPrefix("__") ? nil : $0 }
+      if let targetID = manualID ?? snapshotID, sessionID != targetID {
+        return
+      }
+    }
     if isBusy {
       if !isAIResponding {
         isAIResponding = true
@@ -329,6 +504,9 @@ final class UsageStore: ObservableObject {
   func setLanguage(_ lang: AppLanguage) {
     language = lang
     UserDefaults.standard.set(lang.rawValue, forKey: languageKey)
+    historyPoints = historyStore.chartPoints(days: 30, language: lang.displayLanguage)
+    evaluateAntigravityStatus()
+    refresh(force: true)
   }
 
   func setMonthlyBudgetUSD(_ amount: Double) {
@@ -348,7 +526,7 @@ final class UsageStore: ObservableObject {
       ext = "csv"
       contentType = .commaSeparatedText
     case .json:
-      content = UsageReportExporter.makeJSON(from: snapshot)
+      content = UsageReportExporter.makeJSON(from: snapshot, appVersion: Self.appVersion)
       ext = "json"
       contentType = .json
     }
@@ -433,7 +611,7 @@ final class UsageStore: ObservableObject {
   }
 
   func toggleCompactAGDetail() {
-    compactShowAGDetail = false
+    compactShowAGDetail.toggle()
   }
 
   func toggleAGGuide() {
@@ -460,6 +638,9 @@ final class UsageStore: ObservableObject {
 
   func persistAntigravityNotify(_ enabled: Bool) {
     UserDefaults.standard.set(enabled, forKey: agNotifyKey)
+    if enabled {
+      NotificationManager.shared.requestAuthorizationIfNeeded()
+    }
   }
 
   func openAntigravityApp() {
@@ -490,7 +671,8 @@ final class UsageStore: ObservableObject {
     let evaluated = AntigravityTracker.evaluate(
       activity: snapshot.antigravityActivity,
       manualResetAt: agManualResetAt,
-      now: Date()
+      now: Date(),
+      language: language.displayLanguage
     )
     agStatus = evaluated
     agQuotaEstimate = AntigravityTracker.estimateRemainingPercent(
@@ -520,6 +702,60 @@ final class UsageStore: ObservableObject {
     }
   }
 
+  private func providerQuotaDayKey() -> String {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter.string(from: Date())
+  }
+
+  private func checkProviderQuotaAlerts(_ snap: UsageSnapshot) {
+    guard notifyProviderQuota else { return }
+    let threshold = providerQuotaThresholdPercent
+    let todayKey = providerQuotaDayKey()
+
+    for meter in snap.quotaMeters {
+      guard meter.remainingPercent <= threshold else { continue }
+      let key = "OCQuota.providerQuotaNotified.meter.\(meter.id)"
+      guard UserDefaults.standard.string(forKey: key) != todayKey else { continue }
+      UserDefaults.standard.set(todayKey, forKey: key)
+      sendMacNotification(
+        title: t("OCQuota · โควต้าเหลือน้อย (\(meter.remainingPercent)%)", "OCQuota · Low Quota (\(meter.remainingPercent)%)"),
+        body: t(
+          "\(meter.label) เหลือ \(meter.remainingPercent)% — \(meter.resetText)",
+          "\(meter.label) has \(meter.remainingPercent)% left — \(meter.resetText)"
+        )
+      )
+    }
+
+    for card in snap.providers {
+      guard let pct = card.progressRemainingPercent, pct <= threshold else { continue }
+      let key = "OCQuota.providerQuotaNotified.provider.\(card.id)"
+      guard UserDefaults.standard.string(forKey: key) != todayKey else { continue }
+      UserDefaults.standard.set(todayKey, forKey: key)
+      sendMacNotification(
+        title: t("OCQuota · โควต้า \(card.name) เหลือน้อย (\(pct)%)", "OCQuota · \(card.name) Low Quota (\(pct)%)"),
+        body: t(
+          "\(card.name): \(card.primaryMetric)",
+          "\(card.name): \(card.primaryMetric)"
+        )
+      )
+    }
+
+    for tool in snap.externalTools {
+      guard let pct = tool.remainingPercent, pct <= threshold else { continue }
+      let key = "OCQuota.providerQuotaNotified.tool.\(tool.id)"
+      guard UserDefaults.standard.string(forKey: key) != todayKey else { continue }
+      UserDefaults.standard.set(todayKey, forKey: key)
+      sendMacNotification(
+        title: t("OCQuota · โควต้า \(tool.name) เหลือน้อย (\(pct)%)", "OCQuota · \(tool.name) Low Quota (\(pct)%)"),
+        body: t(
+          "\(tool.name): \(tool.detail)",
+          "\(tool.name): \(tool.detail)"
+        )
+      )
+    }
+  }
+
   private func checkLowContextAlert(_ snap: UsageSnapshot) {
     guard notifyLowContext, snap.limit > 0, let sid = snap.sessionID else { return }
     let threshold = lowContextThresholdPercent
@@ -545,6 +781,7 @@ final class UsageStore: ObservableObject {
   }
 
   private func checkMonthlyBudgetAlert(_ snap: UsageSnapshot) {
+    guard notifyBudget else { return }
     let status = BudgetEvaluator.evaluate(
       spentUSD: snap.monthlyUsage?.cost ?? snap.dailyUsage?.cost ?? 0.0,
       limitUSD: monthlyBudgetUSD
@@ -591,23 +828,15 @@ final class UsageStore: ObservableObject {
   }
 
   private func sendMacNotification(title: String, body: String) {
-    let safeTitle = title.replacingOccurrences(of: "\"", with: "\\\"")
-    let safeBody = body.replacingOccurrences(of: "\"", with: "\\\"")
-    let script = "display notification \"\(safeBody)\" with title \"\(safeTitle)\" sound name \"Glass\""
-    DispatchQueue.global(qos: .utility).async {
-      let proc = Process()
-      proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-      proc.arguments = ["-e", script]
-      try? proc.run()
-    }
+    NotificationManager.shared.post(title: title, body: body)
   }
 
   func sendTestNotification() {
     sendMacNotification(
       title: t("OCQuota · ทดสอบการแจ้งเตือน", "OCQuota · Test Notification"),
       body: t(
-        "ระบบแจ้งเตือนพร้อมใช้งานแล้ว (Context < \(lowContextThresholdPercent)%, Budget และ Antigravity Reset)",
-        "Notifications active (Context < \(lowContextThresholdPercent)%, Budget & Antigravity Reset)"
+        "ระบบแจ้งเตือนพร้อมใช้งานแล้ว (Context, โควต้า Provider, Budget และ Antigravity Reset)",
+        "Notifications active (Context, provider quota, budget & Antigravity reset)"
       )
     )
   }
@@ -679,6 +908,44 @@ final class UsageStore: ObservableObject {
   func setNotifyLowContext(_ enabled: Bool) {
     notifyLowContext = enabled
     UserDefaults.standard.set(enabled, forKey: lowCtxNotifyKey)
+    if enabled {
+      NotificationManager.shared.requestAuthorizationIfNeeded()
+    }
+  }
+
+  func setNotifyProviderQuota(_ enabled: Bool) {
+    notifyProviderQuota = enabled
+    UserDefaults.standard.set(enabled, forKey: providerQuotaNotifyKey)
+    if enabled {
+      NotificationManager.shared.requestAuthorizationIfNeeded()
+    }
+  }
+
+  func setProviderQuotaThreshold(_ percent: Int) {
+    providerQuotaThresholdPercent = max(1, min(90, percent))
+    UserDefaults.standard.set(providerQuotaThresholdPercent, forKey: providerQuotaThresholdKey)
+  }
+
+  func setNotifyBudget(_ enabled: Bool) {
+    notifyBudget = enabled
+    UserDefaults.standard.set(enabled, forKey: budgetNotifyKey)
+    if enabled {
+      NotificationManager.shared.requestAuthorizationIfNeeded()
+    }
+  }
+
+  func setScanExternalTools(_ enabled: Bool) {
+    scanExternalTools = enabled
+    scanSettings.update(ext: enabled)
+    UserDefaults.standard.set(enabled, forKey: scanToolsKey)
+    refresh(force: true)
+  }
+
+  func setScanAntigravity(_ enabled: Bool) {
+    scanAntigravity = enabled
+    scanSettings.update(ag: enabled)
+    UserDefaults.standard.set(enabled, forKey: scanAGKey)
+    refresh(force: true)
   }
 
   func resetAllSettings() {
@@ -693,6 +960,11 @@ final class UsageStore: ObservableObject {
     setRefreshInterval(20)
     setNotifyLowContext(true)
     setLowContextThreshold(15)
+    setNotifyProviderQuota(true)
+    setProviderQuotaThreshold(15)
+    setNotifyBudget(true)
+    setScanExternalTools(true)
+    setScanAntigravity(true)
     setMonthlyBudgetUSD(0)
     setAntigravityQuotaReferenceTurns(80)
     setAntigravityManualPercent(nil)
@@ -728,8 +1000,34 @@ final class UsageStore: ObservableObject {
     }
   }
 
+  func copyDiagnostics() {
+    let updatedISO = ISO8601DateFormatter().string(from: snapshot.updatedAt)
+    let text = """
+    OCQuota diagnostics
+    version: \(Self.appVersion)
+    opencode: \(snapshot.externalTools.first(where: { $0.id == "opencode-app" })?.detail ?? "-")
+    language: \(language.rawValue)
+    sseConnected: \(sseConnected)
+    lastUpdated: \(updatedISO)
+    error: \(snapshot.errorMessage ?? "-")
+    session: \(snapshot.sessionName) (\(snapshot.sessionID ?? "-"))
+    model: \(snapshot.modelName) (\(snapshot.providerName))
+    remaining: \(snapshot.remaining)/\(snapshot.limit) (\(snapshot.remainingPercent)%)
+    providers: \(snapshot.providers.count), tools: \(snapshot.externalTools.count), quotaMeters: \(snapshot.quotaMeters.count)
+    ag: \(agPercentDisplayShort) reset=\(agStatus.resetText)
+    """
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    diagnosticsStatusMessage = t("คัดลอกข้อมูลวินิจฉัยแล้ว ✓", "Diagnostics copied ✓")
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(3.5))
+      self?.diagnosticsStatusMessage = nil
+    }
+  }
+
   func selectSession(_ sessionID: String?) {
     selectedSessionID = sessionID
+    sessionSearchText = ""
     refresh(force: true)
   }
 
@@ -740,27 +1038,53 @@ final class UsageStore: ObservableObject {
     isRefreshing = true
     let currentLoader = loader
     let targetSession = selectedSessionID
+    let languageForLoad = language.displayLanguage
+    // A forced refresh (button, session switch, model switch while SSE is
+    // down) must also bypass loader + scanner caches, otherwise the user
+    // sees stale catalog/quota/tool data for up to their TTLs.
+    let effectiveForceModels = force || forceModels
+    if effectiveForceModels {
+      throttledToolScanner.invalidate()
+      throttledAntigravityScanner.invalidate()
+    }
     Task { [weak self] in
       let loaded = await Task.detached(priority: .userInitiated) {
-        currentLoader.load(selectedSessionID: targetSession, forceRefreshModels: forceModels)
+        currentLoader.load(selectedSessionID: targetSession, forceRefreshModels: effectiveForceModels, language: languageForLoad)
       }.value
       guard let self, self.refreshGeneration == gen else { return }
       let prevOutput = (self.snapshot.lastTokens?.output ?? 0) + (self.snapshot.lastTokens?.reasoning ?? 0)
+      let prevSessionID = self.snapshot.sessionID
       self.snapshot = loaded
       if loaded.sessionStatus == .active && !self.isAIResponding {
-        self.handleAIActivityTransition(isBusy: true)
+        self.handleAIActivityTransition(sessionID: loaded.sessionID, isBusy: true)
       } else if loaded.sessionStatus != .active && self.isAIResponding {
-        self.handleAIActivityTransition(isBusy: false)
+        self.handleAIActivityTransition(sessionID: loaded.sessionID, isBusy: false)
       }
-      if let dur = self.lastResponseDuration, dur >= 0.2, let tok = loaded.lastTokens {
+      if let dur = self.lastResponseDuration, dur >= 0.2, let tok = loaded.lastTokens,
+         loaded.sessionID != nil, loaded.sessionID == prevSessionID {
         let genTok = tok.output + tok.reasoning
         if genTok > 0 && genTok != prevOutput {
           self.lastResponseTokensPerSec = Double(genTok) / dur
         }
       }
+      if let daily = loaded.dailyUsage {
+        let todayKey = UsageHistoryStore.dayKey(for: loaded.updatedAt)
+        let sameDayAsLastRecord = UsageHistoryStore.dayKey(for: self.lastHistoryRecordAt) == todayKey
+        // History only needs daily granularity: write at most once a minute
+        // (and immediately on day change) instead of on every streaming refresh.
+        if !sameDayAsLastRecord || loaded.updatedAt.timeIntervalSince(self.lastHistoryRecordAt) >= 60 {
+          self.lastHistoryRecordAt = loaded.updatedAt
+          self.historyStore.record(date: todayKey, tokens: daily.tokens.totalTokens, steps: daily.steps, costUSD: daily.cost)
+          for pt in daily.weeklyActivity where !pt.isToday {
+            self.historyStore.recordIfAbsent(UsageHistoryEntry(date: pt.date, tokens: 0, steps: pt.steps, costUSD: 0))
+          }
+          self.historyPoints = self.historyStore.chartPoints(days: 30, now: loaded.updatedAt, language: self.language.displayLanguage)
+        }
+      }
       self.evaluateAntigravityStatus()
       self.checkLowContextAlert(loaded)
       self.checkMonthlyBudgetAlert(loaded)
+      self.checkProviderQuotaAlerts(loaded)
       self.isRefreshing = false
     }
   }

@@ -118,6 +118,9 @@ final class MenuBarController: NSObject {
     self.store = store
     self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     super.init()
+    NotificationManager.shared.onOpenRequested = { [weak self] in
+      self?.showDropdownFromNotification()
+    }
     configureStatusItem()
     bindTitleUpdates()
     statusItem.isVisible = !store.hideMenuBarItem
@@ -164,11 +167,20 @@ final class MenuBarController: NSObject {
   private func updateStatusButtonDisplay(_ button: NSStatusBarButton) {
     if store.menuBarShowRing {
       let snap = store.snapshot
-      let pct = snap.limit > 0 ? snap.remainingPercent : 0
+      let pct: Int
+      switch store.menuBarDisplayMode {
+      case .agPercent:
+        pct = store.agQuotaEstimate.percent
+      case .providerPercent:
+        pct = snap.providers.first(where: { $0.progressRemainingPercent != nil })?.progressRemainingPercent
+          ?? (snap.limit > 0 ? snap.remainingPercent : 0)
+      default:
+        pct = snap.limit > 0 ? snap.remainingPercent : 0
+      }
       button.image = Self.makeMenuBarRingImage(
         remainingPercent: pct,
         level: snap.errorMessage != nil ? .critical : snap.level,
-        hasLimit: snap.limit > 0
+        hasLimit: (store.menuBarDisplayMode == .agPercent || store.menuBarDisplayMode == .providerPercent) ? true : snap.limit > 0
       )
       button.title = " \(store.menuBarTitle)"
     } else {
@@ -226,6 +238,12 @@ final class MenuBarController: NSObject {
 
   func toggleDropdownFromHotkey() {
     statusButtonClicked()
+  }
+
+  private func showDropdownFromNotification() {
+    NSApp.activate(ignoringOtherApps: true)
+    store.menuDropdownPinned = true
+    expandDropdown(activatePanel: true)
   }
 
   @objc private func statusButtonClicked() {
