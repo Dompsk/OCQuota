@@ -1,5 +1,11 @@
 import Foundation
 
+/// Language used for user-facing strings produced by the core module.
+public enum DisplayLanguage: String, Sendable {
+  case th
+  case en
+}
+
 public struct CacheUsage: Decodable, Equatable, Sendable {
   public let read: Int
   public let write: Int
@@ -246,16 +252,17 @@ public enum ContextMath {
   public static func formatResetCountdown(
     until resetDate: Date,
     now: Date,
-    timeZone: TimeZone = .current
+    timeZone: TimeZone = .current,
+    language: DisplayLanguage = .th
   ) -> String {
     let seconds = Int(resetDate.timeIntervalSince(now))
     let formatter = DateFormatter()
     formatter.timeZone = timeZone
-    formatter.locale = Locale(identifier: "th_TH")
+    formatter.locale = Locale(identifier: language == .th ? "th_TH" : "en_US")
     formatter.calendar = Calendar(identifier: .gregorian)
 
     if seconds <= 0 {
-      return "รีเซ็ตแล้ว"
+      return language == .th ? "รีเซ็ตแล้ว" : "Reset"
     }
 
     let days = seconds / 86_400
@@ -264,14 +271,26 @@ public enum ContextMath {
 
     let durationText: String
     if days > 0 {
-      durationText = hours > 0 ? "อีก \(days) วัน \(hours) ชม." : "อีก \(days) วัน"
+      if language == .th {
+        durationText = hours > 0 ? "อีก \(days) วัน \(hours) ชม." : "อีก \(days) วัน"
+      } else {
+        durationText = hours > 0 ? "in \(days)d \(hours)h" : "in \(days)d"
+      }
       formatter.dateFormat = "d MMM HH:mm"
     } else if hours > 0 {
-      durationText = minutes > 0 ? "อีก \(hours) ชม. \(minutes) นาที" : "อีก \(hours) ชม."
+      if language == .th {
+        durationText = minutes > 0 ? "อีก \(hours) ชม. \(minutes) นาที" : "อีก \(hours) ชม."
+      } else {
+        durationText = minutes > 0 ? "in \(hours)h \(minutes)m" : "in \(hours)h"
+      }
       formatter.dateFormat = "HH:mm"
     } else {
       let mins = max(1, minutes)
-      durationText = "อีก \(mins) นาที"
+      if language == .th {
+        durationText = "อีก \(mins) นาที"
+      } else {
+        durationText = "in \(mins)m"
+      }
       formatter.dateFormat = "HH:mm"
     }
 
