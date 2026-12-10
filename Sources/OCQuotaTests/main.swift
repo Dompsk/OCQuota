@@ -78,6 +78,33 @@ expect(
   "อีก 2 ชม. 15 นาที (16:45)"
 )
 expect(
+  "reset countdown formats hours and minutes (EN)",
+  ContextMath.formatResetCountdown(until: fixedNow.addingTimeInterval(2 * 3600 + 15 * 60), now: fixedNow, timeZone: bkk, language: .en),
+  "in 2h 15m (16:45)"
+)
+expect("session status label EN active", SessionStatus.active.label(for: .en), "Active")
+expect("session status label TH active", SessionStatus.active.label(for: .th), "กำลังทำงาน")
+expect("ag reset source label EN", AntigravityResetSource.autoEstimated.label(for: .en), "Auto-estimated (5h window)")
+let weeklyEN = SnapshotBuilder.makeWeeklyActivityPoints(
+  entries: [SessionStatsActivityEntry(date: "2026-11-27", steps: 95)],
+  now: fixedNow,
+  timeZone: bkk,
+  language: .en
+)
+expect("weeklyActivity EN weekday label today Fri", weeklyEN.last?.shortLabel, "Fri")
+let enNoSessionSnap = SnapshotBuilder.make(
+  active: nil,
+  session: nil,
+  context: nil,
+  models: nil,
+  fetchError: nil,
+  now: fixedNow,
+  timeZone: bkk,
+  language: .en
+)
+expect("builder EN no-session detail", enNoSessionSnap.detail, "No session in OpenCode yet")
+expect("builder EN contextResetHint", enNoSessionSnap.contextResetHint, "Start a new session or run /compact")
+expect(
   "nextUTCMidnight formats 07:00 Bangkok time",
   ContextMath.formatResetCountdown(until: ContextMath.nextUTCMidnight(from: fixedNow), now: fixedNow, timeZone: bkk),
   "อีก 16 ชม. 30 นาที (07:00)"
@@ -212,11 +239,32 @@ do {
 }
 
 // Test UsageLoader with session switching, per-model breakdown, providers, and tools
+final class CallCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var counts: [String: Int] = [:]
+  func increment(_ key: String) {
+    lock.lock()
+    counts[key, default: 0] += 1
+    lock.unlock()
+  }
+  func count(_ key: String) -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return counts[key] ?? 0
+  }
+  func countWithPrefix(_ prefix: String) -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return counts.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +)
+  }
+}
+let cliCallCounts = CallCounter()
 let mockCLI = OpenCodeCLI { path in
+  cliCallCounts.increment(path)
   if path.hasPrefix("/api/experimental/session/stats") { return Data(dailyStatsJSON.utf8) }
   switch path {
   case "/api/session/active": return Data(emptyActiveJSON.utf8)
-  case "/api/session?limit=10": return Data(recentSessionsJSON.utf8)
+  case "/api/session?limit=30": return Data(recentSessionsJSON.utf8)
   case "/api/session/ses_1/context": return Data(context1JSON.utf8)
   case "/api/session/ses_2/context": return Data(context2JSON.utf8)
   case "/api/model": return Data(modelsJSON.utf8)
@@ -237,7 +285,7 @@ let mockHTTP = HTTPClient { request in
   }
 }
 
-let mockTools: UsageLoader.ToolScanner = { version in
+let mockTools: UsageLoader.ToolScanner = { version, _ in
   [ExternalToolDisplay(id: "gemini-cli", name: "Gemini CLI", statusBadge: "ล็อกอินแล้ว", isRunning: true, detail: "v\(version ?? "")")]
 }
 
@@ -319,6 +367,20 @@ let failSnap = failingLoader.load(now: fixedNow, timeZone: bkk)
 expect("failing loader surfaces error", failSnap.detail, "service down")
 expect("failing loader still shows local Ollama & tools", failSnap.externalTools.count, 1)
 
+// Loader TTL cache: second load at same `now` must not re-hit stats/credential endpoints; forceModels bypasses.
+do {
+  var cacheCal = Calendar(identifier: .gregorian)
+  cacheCal.timeZone = bkk
+  let startOfTodayMs = Int64(cacheCal.startOfDay(for: fixedNow).timeIntervalSince1970 * 1000.0)
+  let statsPrefix = "/api/experimental/session/stats?from=\(startOfTodayMs)"
+  _ = loader.load(selectedSessionID: nil, now: fixedNow, timeZone: bkk)
+  let statsAfterFirst = cliCallCounts.countWithPrefix(statsPrefix)
+  _ = loader.load(selectedSessionID: nil, now: fixedNow, timeZone: bkk)
+  expect("loader cache avoids second stats fetch", cliCallCounts.countWithPrefix(statsPrefix), statsAfterFirst)
+  _ = loader.load(selectedSessionID: nil, now: fixedNow, timeZone: bkk, forceRefreshModels: true)
+  expect("loader forceModels bypasses cache", cliCallCounts.countWithPrefix(statsPrefix) > statsAfterFirst, true)
+}
+
 // Real UsageLimits.Info parsing
 let rollingResetMs = (fixedNow.timeIntervalSince1970 + 2 * 3600 + 15 * 60) * 1000
 let realLimitsJSON = """
@@ -396,7 +458,7 @@ do {
     if path.hasPrefix("/api/experimental/session/stats") { return Data(dailyStatsJSON.utf8) }
     switch path {
     case "/api/session/active": return Data(emptyActiveJSON.utf8)
-    case "/api/session?limit=10": return Data(recentSessionsJSON.utf8)
+    case "/api/session?limit=30": return Data(recentSessionsJSON.utf8)
     case "/api/session/ses_1/context": return Data(context1JSON.utf8)
     case "/api/experimental/usage/limits": return Data(#"{"data":null}"#.utf8)
     case "/api/credential": return Data(credsJSON.utf8)
@@ -531,10 +593,51 @@ let csvReport = UsageReportExporter.makeCSV(from: defaultSnap, now: fixedNow, ti
 expect("CSV export starts with header row", csvReport.hasPrefix("section,date_or_id,name,provider,steps,tokens,cost_usd,detail\n"), true)
 expect("CSV export includes daily_model big-pickle", csvReport.contains("daily_model") && csvReport.contains("big-pickle"), true)
 
-let jsonReport = UsageReportExporter.makeJSON(from: defaultSnap, now: fixedNow, timeZone: bkk)
+let jsonReport = UsageReportExporter.makeJSON(from: defaultSnap, now: fixedNow, timeZone: bkk, appVersion: "9.9.9")
 let jsonValid = (try? JSONSerialization.jsonObject(with: Data(jsonReport.utf8))) != nil
 expect("JSON export produces valid JSON", jsonValid, true)
-expect("JSON export includes version 3.0.0", jsonReport.contains("\"3.0.0\""), true)
+expect("JSON export uses caller app version", jsonReport.contains("\"9.9.9\""), true)
+expect("JSON export includes quotaMeters key", jsonReport.contains("\"quotaMeters\""), true)
+expect("JSON export includes externalTools key", jsonReport.contains("\"externalTools\""), true)
+expect("JSON export provider entry has remainingPercent field", jsonReport.contains("\"remainingPercent\""), true)
+expect("CSV export unchanged header", csvReport.hasPrefix("section,date_or_id,name,provider,steps,tokens,cost_usd,detail\n"), true)
+do {
+  let meter = QuotaMeterDisplay(id: "rolling", label: "Rolling", remainingPercent: 42, usedPercent: 58, limited: false, remainingText: "42% left", resetText: "in 2h", resetsAt: nil)
+  let tool = ExternalToolDisplay(id: "codex-cli", name: "Codex CLI", statusBadge: "50% left", isRunning: true, detail: "Quota left 50%", remainingPercent: 50)
+  let csvWithMeter = UsageReportExporter.makeCSV(from: UsageSnapshot(
+    title: defaultSnap.title,
+    detail: defaultSnap.detail,
+    sessionID: defaultSnap.sessionID,
+    sessionName: defaultSnap.sessionName,
+    sessionStatus: defaultSnap.sessionStatus,
+    modelName: defaultSnap.modelName,
+    providerName: defaultSnap.providerName,
+    used: defaultSnap.used,
+    remaining: defaultSnap.remaining,
+    limit: defaultSnap.limit,
+    remainingPercent: defaultSnap.remainingPercent,
+    lastTokens: defaultSnap.lastTokens,
+    sessionTotalTokens: defaultSnap.sessionTotalTokens,
+    burnRate: defaultSnap.burnRate,
+    level: defaultSnap.level,
+    availableSessions: defaultSnap.availableSessions,
+    quotaMeters: [meter],
+    quotaSummary: defaultSnap.quotaSummary,
+    dailyUsage: defaultSnap.dailyUsage,
+    monthlyUsage: defaultSnap.monthlyUsage,
+    providers: defaultSnap.providers,
+    externalTools: [tool],
+    updatedAt: fixedNow
+  ), now: fixedNow, timeZone: bkk)
+  expect("CSV quota_meter row carries percents in detail", csvWithMeter.contains("used=58% remaining=42%"), true)
+  expect("CSV tool row carries remaining percent in detail", csvWithMeter.contains("remaining=50%"), true)
+}
+
+let forecastValue = BudgetEvaluator.forecast(spentUSD: 50, limitUSD: 100, now: fixedNow, timeZone: bkk)
+expect("budget forecast projects month end from day 27/30", forecastValue != nil && abs(forecastValue! - 55.56) < 0.01, true)
+let firstOfMonth = Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: bkk, year: 2026, month: 11, day: 1))!
+expect("budget forecast too noisy before day 3", BudgetEvaluator.forecast(spentUSD: 50, limitUSD: 100, now: firstOfMonth, timeZone: bkk), nil as Double?)
+expect("budget forecast disabled without limit", BudgetEvaluator.forecast(spentUSD: 50, limitUSD: 0, now: fixedNow, timeZone: bkk), nil as Double?)
 
 // MARK: - v3.1 Tests: Context Burn Rate, AG Auto-Estimate & Transcript Scan, SSE Busy/Idle, Update Checker
 
@@ -633,6 +736,26 @@ do {
 
 // 4. SSE Busy / Idle activity state parser
 expect(
+  "SSE parses activity event with sessionID (data shape)",
+  OpenCodeEventWatcher.parseActivityEvent(fromLine: #"data: {"type":"session.idle","data":{"sessionID":"ses_42"}}"#)?.sessionID,
+  "ses_42"
+)
+expect(
+  "SSE activity event (data shape) is not busy",
+  OpenCodeEventWatcher.parseActivityEvent(fromLine: #"data: {"type":"session.idle","data":{"sessionID":"ses_42"}}"#)?.isBusy,
+  false
+)
+expect(
+  "SSE parses activity event with sessionID (properties shape)",
+  OpenCodeEventWatcher.parseActivityEvent(fromLine: #"data: {"type":"session.busy","properties":{"sessionID":"ses_7"}}"#)?.sessionID,
+  "ses_7"
+)
+expect(
+  "SSE activity event (properties shape) is busy",
+  OpenCodeEventWatcher.parseActivityEvent(fromLine: #"data: {"type":"session.busy","properties":{"sessionID":"ses_7"}}"#)?.isBusy,
+  true
+)
+expect(
   "SSE parses session.busy as true",
   OpenCodeEventWatcher.parseActivityBusyState(fromLine: #"data: {"type":"session.busy","data":{}}"#),
   true
@@ -660,6 +783,40 @@ let updateInfo = UpdateChecker.checkLatest(currentVersion: "3.1.0", http: mockUp
 expect("UpdateChecker detects available update", updateInfo?.isUpdateAvailable, true)
 expect("UpdateChecker normalizes latestVersion", updateInfo?.latestVersion, "3.2.0")
 
+// 6. UsageHistoryStore persistence, same-day merge, prune, chart points, corrupt file
+do {
+  let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("ocquota-history-tests-\(UUID().uuidString)")
+  try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+  let fileURL = tmpDir.appendingPathComponent("history.json")
+
+  let store1 = UsageHistoryStore(fileURL: fileURL)
+  store1.record(date: "2026-11-27", tokens: 1000, steps: 10, costUSD: 1.5)
+  store1.record(date: "2026-11-27", tokens: 2500, steps: 12, costUSD: 2.0)
+  store1.recordIfAbsent(UsageHistoryEntry(date: "2026-11-26", tokens: 500, steps: 4, costUSD: 0.5))
+  store1.recordIfAbsent(UsageHistoryEntry(date: "2026-11-26", tokens: 9999, steps: 99, costUSD: 9.0))
+
+  let store2 = UsageHistoryStore(fileURL: fileURL)
+  expect("history persists across instances", store2.entries().count, 2)
+  expect("history same-day merge keeps max tokens", store2.entries().first { $0.date == "2026-11-27" }?.tokens, 2500)
+  expect("history recordIfAbsent does not overwrite", store2.entries().first { $0.date == "2026-11-26" }?.tokens, 500)
+
+  let points = store2.chartPoints(days: 30, now: fixedNow, timeZone: bkk, language: .en)
+  expect("history chart has 30 contiguous days", points.count, 30)
+  expect("history chart last day is today", points.last?.isToday, true)
+  expect("history chart today tokens", points.last?.tokens, 2500)
+  expect("history chart yesterday tokens", points[28].tokens, 500)
+  expect("history chart pads missing days with 0", points.first?.tokens, 0)
+
+  store2.record(date: "2026-01-01", tokens: 777, steps: 1, costUSD: 0.1)
+  let store3 = UsageHistoryStore(fileURL: fileURL)
+  expect("history prunes entries older than 90 days from newest", store3.entries().contains { $0.date == "2026-01-01" }, false)
+
+  try? Data("not json".utf8).write(to: fileURL)
+  let corruptStore = UsageHistoryStore(fileURL: fileURL)
+  expect("history corrupt file starts empty", corruptStore.entries().count, 0)
+}
+
+// SemVer UpdateChecker (continued)
 if failures.isEmpty {
   print("ALL TESTS PASSED")
 } else {
