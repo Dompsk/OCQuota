@@ -443,8 +443,14 @@ final class UsageStore: ObservableObject {
         responseTickTask = Task { [weak self] in
           while let self, !Task.isCancelled, self.isAIResponding {
             try? await Task.sleep(for: .milliseconds(200))
-            if let started = self.responseStartedAt {
-              self.liveResponseElapsed = max(0, Date().timeIntervalSince(started))
+            // Only publish when the panel is on screen; ticking @Published
+            // 5x/sec while hidden re-renders the popover for nobody and
+            // lands mid-animation when the user expands during a response.
+            if self.menuDropdownShown, let started = self.responseStartedAt {
+              let elapsed = max(0, Date().timeIntervalSince(started))
+              if elapsed != self.liveResponseElapsed {
+                self.liveResponseElapsed = elapsed
+              }
             }
           }
         }
@@ -674,14 +680,19 @@ final class UsageStore: ObservableObject {
       now: Date(),
       language: language.displayLanguage
     )
-    agStatus = evaluated
-    agQuotaEstimate = AntigravityTracker.estimateRemainingPercent(
+    if agStatus != evaluated {
+      agStatus = evaluated
+    }
+    let newQuotaEstimate = AntigravityTracker.estimateRemainingPercent(
       turnsInWindow: snapshot.antigravityActivity.turnsInWindow,
       referenceTurns: agQuotaReferenceTurns,
       calibratedPercent: agManualRemainingPercent,
       calibratedTurnsAtSet: agCalibratedTurnsAtSet,
       isResetDue: evaluated.isResetDue
     )
+    if agQuotaEstimate != newQuotaEstimate {
+      agQuotaEstimate = newQuotaEstimate
+    }
 
     if agNotifyOnReset, evaluated.isResetDue, let resetAt = evaluated.resetAt {
       let ts = Int64(resetAt.timeIntervalSince1970)

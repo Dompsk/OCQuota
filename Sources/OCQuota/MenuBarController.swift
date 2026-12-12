@@ -399,8 +399,6 @@ final class MenuBarController: NSObject {
     contentRevealWorkItem?.cancel()
     resizeWorkItem?.cancel()
 
-    store.refresh()
-
     let panel = ensurePanel()
     let wasAlreadyShown = store.menuDropdownShown && panel.isVisible
 
