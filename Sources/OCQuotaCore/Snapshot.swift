@@ -1514,6 +1514,24 @@ public enum ProviderFormatter {
     )
   }
 
+  /// Connected providers first so the ones actually configured/running sit on
+  /// top of the Providers tab, re-sorted automatically on every refresh.
+  /// Tier 1: connected with a measurable quota remaining; Tier 2: connected;
+  /// Tier 3: not connected. Original order is preserved within each tier.
+  public static func sortedForDisplay(_ cards: [ProviderCardDisplay]) -> [ProviderCardDisplay] {
+    func tier(of card: ProviderCardDisplay) -> Int {
+      guard card.isOnline else { return 2 }
+      return card.progressRemainingPercent != nil ? 0 : 1
+    }
+    return cards.enumerated()
+      .sorted { lhs, rhs in
+        let lt = tier(of: lhs.element)
+        let rt = tier(of: rhs.element)
+        return lt != rt ? lt < rt : lhs.offset < rhs.offset
+      }
+      .map(\.element)
+  }
+
   public static func lmStudioCard(models: LMStudioModelsResponse?, language: DisplayLanguage = .th) -> ProviderCardDisplay? {
     guard let models else { return nil }
     let count = models.data.count
