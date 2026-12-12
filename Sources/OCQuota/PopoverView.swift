@@ -420,22 +420,6 @@ struct QuotaPopoverView: View {
         }
       }
 
-      CapabilityBadgeRow(
-        profile: snap.modelCapabilities,
-        language: store.language,
-        includeImageGenerationNegative: false
-      )
-      CapabilitySuitabilityLine(profile: snap.modelCapabilities, language: store.language)
-
-      if snap.availableSessions.count > 1 {
-        sessionSwitcherRow
-      } else if !snap.sessionName.isEmpty {
-        Text(snap.sessionName)
-          .font(.subheadline.weight(.medium))
-          .lineLimit(1)
-          .truncationMode(.tail)
-      }
-
       if snap.limit > 0 {
         HStack(alignment: .firstTextBaseline) {
           VStack(alignment: .leading, spacing: 2) {
@@ -580,6 +564,22 @@ struct QuotaPopoverView: View {
           .font(.subheadline)
           .foregroundStyle(.secondary)
       }
+      CapabilityBadgeRow(
+        profile: snap.modelCapabilities,
+        language: store.language,
+        includeImageGenerationNegative: false
+      )
+      CapabilitySuitabilityLine(profile: snap.modelCapabilities, language: store.language)
+
+      if snap.availableSessions.count > 1 {
+        sessionSwitcherRow
+      } else if !snap.sessionName.isEmpty {
+        Text(snap.sessionName)
+          .font(.subheadline.weight(.medium))
+          .lineLimit(1)
+          .truncationMode(.tail)
+      }
+
     }
     .padding(11)
     .frame(maxWidth: .infinity, alignment: .leading)
