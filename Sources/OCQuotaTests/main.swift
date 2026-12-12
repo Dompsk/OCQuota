@@ -616,6 +616,12 @@ do {
     ExternalToolDisplay.sortedForDisplay(toolFixture).map(\.id),
     ["codex-cli", "antigravity", "gemini-cli", "claude", "claude-code"]
   )
+  expect("tool displayTier quota is 0", toolFixture[2].displayTier, 0)
+  expect("tool displayTier connected-not-running is 2", toolFixture[1].displayTier, 2)
+  expect("tool displayTier installed-only is 3", toolFixture[0].displayTier, 3)
+  expect("provider displayTier quota is 0", sortFixture[2].displayTier, 0)
+  expect("provider displayTier online no quota is 1", sortFixture[1].displayTier, 1)
+  expect("provider displayTier offline is 3", sortFixture[0].displayTier, 3)
 
   let dsJSON = """
   { "is_available": true, "balance_infos": [ { "currency": "USD", "total_balance": "12.50", "granted_balance": "2.00", "topped_up_balance": "10.50" } ] }
