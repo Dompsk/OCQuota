@@ -161,7 +161,6 @@ struct QuotaPopoverView: View {
             includeImageGenerationNegative: false,
             singleRowLimit: 5
           )
-          CapabilitySuitabilityLine(profile: snap.modelCapabilities, language: store.language, lineLimit: 1)
 
           HStack(spacing: 6) {
             Text("\(store.t("ใช้", "Used")) \(ContextMath.compactCount(snap.used)) / \(ContextMath.compactCount(snap.limit))")

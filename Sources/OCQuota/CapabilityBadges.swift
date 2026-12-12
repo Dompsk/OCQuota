@@ -94,28 +94,6 @@ struct CapabilityBadgeRow: View {
   }
 }
 
-/// One-line "good for" summary derived from the capability profile.
-struct CapabilitySuitabilityLine: View {
-  let profile: ModelCapabilityProfile?
-  let language: AppLanguage
-  /// Compact view passes 1 so the line truncates instead of pushing the footer out.
-  var lineLimit: Int? = nil
-
-  var body: some View {
-    if let profile {
-      let tags = profile.suitableForTags(language: language.displayLanguage)
-      if !tags.isEmpty {
-        Text("\(language == .th ? "เหมาะกับ" : "Good for"): \(tags.joined(separator: " · "))")
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-          .lineLimit(lineLimit)
-          .truncationMode(.tail)
-          .fixedSize(horizontal: false, vertical: lineLimit == nil)
-      }
-    }
-  }
-}
-
 private extension Array {
   func chunked(into size: Int) -> [[Element]] {
     stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
