@@ -589,6 +589,20 @@ do {
   expect("lmstudio card badge shows count", lmCard?.statusBadge, "พร้อมใช้ (2)")
   expect("lmstudio card nil when offline", ProviderFormatter.lmStudioCard(models: nil), nil)
 
+  // Connected providers first (measurable quota before plain-connected), stable within a tier
+  let sortFixture: [ProviderCardDisplay] = [
+    ProviderCardDisplay(id: "openrouter-off", name: "OpenRouter", statusBadge: "off", isOnline: false, primaryMetric: "-"),
+    ProviderCardDisplay(id: "google-on", name: "Google", statusBadge: "on", isOnline: true, primaryMetric: "-"),
+    ProviderCardDisplay(id: "openrouter-on", name: "OpenRouter", statusBadge: "on", isOnline: true, primaryMetric: "-", progressRemainingPercent: 80),
+    ProviderCardDisplay(id: "ollama-off", name: "Ollama", statusBadge: "off", isOnline: false, primaryMetric: "-"),
+    ProviderCardDisplay(id: "deepseek-on", name: "DeepSeek", statusBadge: "on", isOnline: true, primaryMetric: "-"),
+  ]
+  expect(
+    "providers sorted connected-first stable",
+    ProviderFormatter.sortedForDisplay(sortFixture).map(\.id),
+    ["openrouter-on", "google-on", "deepseek-on", "openrouter-off", "ollama-off"]
+  )
+
   let dsJSON = """
   { "is_available": true, "balance_infos": [ { "currency": "USD", "total_balance": "12.50", "granted_balance": "2.00", "topped_up_balance": "10.50" } ] }
   """
