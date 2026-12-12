@@ -60,6 +60,40 @@ expect("remainingPercent rounds properly", ContextMath.remainingPercent(remainin
 expect("cacheHitPercent calculates cache read ratio", ContextMath.cacheHitPercent(tokens: tokens), 98)
 expect("compactCount formats millions", ContextMath.compactCount(4_884_646), "4.9M")
 
+// Model capabilities from /api/model (shape verified against the live server 2026-12-13)
+do {
+  let capsJSON = """
+  {"data":[
+    {"id":"kimi-k3","name":"Kimi K3","providerID":"opencode-go","limit":{"context":1048576},"capabilities":{"tools":true,"input":["text","image","video"],"output":["text"]},"variants":[{"id":"max"}]},
+    {"id":"big-pickle","name":"Big Pickle","providerID":"opencode","limit":{"context":200000},"capabilities":{"tools":true,"input":["text"],"output":["text"]}},
+    {"id":"draw-1","name":"Draw","providerID":"opencode","capabilities":{"tools":false,"input":["text"],"output":["text","image"]}}
+  ]}
+  """
+  let capsModels = try decode(ModelsResponse.self, capsJSON)
+  let kimi = ContextMath.modelProfile(in: capsModels, modelID: "kimi-k3", providerID: "opencode-go")
+  expect("profile kimi supports image input", kimi?.supportsImageInput, true)
+  expect("profile kimi supports video input", kimi?.supportsVideoInput, true)
+  expect("profile kimi cannot generate images", kimi?.supportsImageOutput, false)
+  expect("profile kimi supports tools", kimi?.supportsTools, true)
+  expect("profile kimi reasoning variants", kimi?.reasoningVariantIDs, ["max"])
+  expect("profile kimi context limit", kimi?.contextLimit, 1_048_576)
+
+  let pickle = ContextMath.modelProfile(in: capsModels, modelID: "big-pickle", providerID: "opencode")
+  expect("profile big-pickle text only input", pickle?.supportsImageInput, false)
+  expect("profile big-pickle no reasoning variants", pickle?.supportsReasoning, false)
+
+  let draw = ContextMath.modelProfile(in: capsModels, modelID: "draw-1", providerID: "opencode")
+  expect("profile draw-1 can generate images", draw?.supportsImageOutput, true)
+  expect("profile draw-1 no tools", draw?.supportsTools, false)
+
+  expect("profile falls back to id when provider mismatches", ContextMath.modelProfile(in: capsModels, modelID: "kimi-k3", providerID: "wrong-provider")?.supportsImageInput, true)
+  expect("profile nil for unknown model", ContextMath.modelProfile(in: capsModels, modelID: "nope", providerID: nil), nil)
+
+  let byKey = ContextMath.profilesByKey(in: capsModels)
+  expect("profilesByKey full provider/id key", byKey["opencode-go/kimi-k3"]?.supportsImageInput, true)
+  expect("profilesByKey bare id key", byKey["big-pickle"]?.supportsTools, true)
+}
+
 let weeklySample = SnapshotBuilder.makeWeeklyActivityPoints(
   entries: [
     SessionStatsActivityEntry(date: "2026-11-27", steps: 95),
@@ -104,6 +138,7 @@ let enNoSessionSnap = SnapshotBuilder.make(
 )
 expect("builder EN no-session detail", enNoSessionSnap.detail, "No session in OpenCode yet")
 expect("builder EN contextResetHint", enNoSessionSnap.contextResetHint, "Start a new session or run /compact")
+
 expect(
   "nextUTCMidnight formats 07:00 Bangkok time",
   ContextMath.formatResetCountdown(until: ContextMath.nextUTCMidnight(from: fixedNow), now: fixedNow, timeZone: bkk),
@@ -148,6 +183,32 @@ let context1JSON = """
 let context2JSON = """
 { "data": [ { "type": "assistant", "tokens": { "input": 20000, "output": 500, "reasoning": 0, "cache": { "read": 80000, "write": 0 } } } ] }
 """
+
+do {
+  let capsJSON2 = """
+  {"data":[
+    {"id":"kimi-k3","name":"Kimi K3","providerID":"opencode-go","limit":{"context":1048576},"capabilities":{"tools":true,"input":["text","image","video"],"output":["text"]},"variants":[{"id":"max"}]},
+    {"id":"big-pickle","name":"Big Pickle","providerID":"opencode","limit":{"context":200000},"capabilities":{"tools":true,"input":["text"],"output":["text"]}}
+  ]}
+  """
+  let capsModels2 = try decode(ModelsResponse.self, capsJSON2)
+  let recent2 = try decode(SessionListResponse.self, recentSessionsJSON)
+  let ctx2 = try decode(ContextResponse.self, context1JSON)
+  let snapWithCaps = SnapshotBuilder.make(
+    active: nil,
+    recentSessions: recent2,
+    session: nil,
+    context: ctx2,
+    models: capsModels2,
+    fetchError: nil,
+    now: fixedNow,
+    timeZone: bkk
+  )
+  expect("builder snapshot carries current model profile tools", snapWithCaps.modelCapabilities?.supportsTools, true)
+  expect("builder snapshot profile text-only has no image input", snapWithCaps.modelCapabilities?.supportsImageInput, false)
+  expect("builder snapshot carries all profiles by provider/id", snapWithCaps.modelProfilesByKey["opencode-go/kimi-k3"]?.supportsImageInput, true)
+  expect("builder snapshot reasoning variants via profiles map", snapWithCaps.modelProfilesByKey["opencode-go/kimi-k3"]?.supportsReasoning, true)
+}
 let dailyStatsJSON = """
 {
   "data": {
