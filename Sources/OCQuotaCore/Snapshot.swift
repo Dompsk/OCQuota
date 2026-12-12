@@ -474,6 +474,14 @@ public struct ProviderCardDisplay: Equatable, Identifiable, Sendable {
     self.resetText = resetText
     self.dashboardURL = dashboardURL
   }
+
+  /// Unified display tier shared with local tools: quota-bearing first,
+  /// then connected/active, then installed-only/offline.
+  public var displayTier: Int {
+    if isOnline && progressRemainingPercent != nil { return 0 }
+    if isOnline { return 1 }
+    return 3
+  }
 }
 
 public struct AntigravityActivityInfo: Equatable, Sendable {
@@ -729,20 +737,23 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     self.isConnected = isConnected
   }
 
+  /// Unified display tier shared with providers: quota-bearing first,
+  /// then connected+running, then connected, then installed-only.
+  public var displayTier: Int {
+    if remainingPercent != nil { return 0 }
+    if isConnected && isRunning { return 1 }
+    if isConnected { return 2 }
+    return 3
+  }
+
   /// Connected/active local tools first (quota-bearing or connected+running,
   /// then connected, then installed-only), stable within each tier. Applied
   /// on every scan so login/logout/launch changes re-order automatically.
   public static func sortedForDisplay(_ tools: [ExternalToolDisplay]) -> [ExternalToolDisplay] {
-    func tier(of tool: ExternalToolDisplay) -> Int {
-      if tool.remainingPercent != nil { return 0 }
-      if tool.isConnected && tool.isRunning { return 0 }
-      if tool.isConnected { return 1 }
-      return 2
-    }
     return tools.enumerated()
       .sorted { lhs, rhs in
-        let lt = tier(of: lhs.element)
-        let rt = tier(of: rhs.element)
+        let lt = lhs.element.displayTier
+        let rt = rhs.element.displayTier
         return lt != rt ? lt < rt : lhs.offset < rhs.offset
       }
       .map(\.element)
@@ -1543,14 +1554,10 @@ public enum ProviderFormatter {
   /// Tier 1: connected with a measurable quota remaining; Tier 2: connected;
   /// Tier 3: not connected. Original order is preserved within each tier.
   public static func sortedForDisplay(_ cards: [ProviderCardDisplay]) -> [ProviderCardDisplay] {
-    func tier(of card: ProviderCardDisplay) -> Int {
-      guard card.isOnline else { return 2 }
-      return card.progressRemainingPercent != nil ? 0 : 1
-    }
     return cards.enumerated()
       .sorted { lhs, rhs in
-        let lt = tier(of: lhs.element)
-        let rt = tier(of: rhs.element)
+        let lt = lhs.element.displayTier
+        let rt = rhs.element.displayTier
         return lt != rt ? lt < rt : lhs.offset < rhs.offset
       }
       .map(\.element)
