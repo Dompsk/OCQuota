@@ -59,11 +59,59 @@ public struct ModelLimit: Decodable, Sendable {
   }
 }
 
+/// Modality/tool capabilities reported by OpenCode's `/api/model`
+/// (verified shape: `{"tools":true,"input":["text","image"],"output":["text"]}`).
+public struct ModelCapabilities: Decodable, Sendable {
+  public let tools: Bool?
+  public let input: [String]?
+  public let output: [String]?
+}
+
+public struct ModelVariant: Decodable, Sendable {
+  public let id: String
+}
+
 public struct ModelInfo: Decodable, Sendable {
   public let id: String
   public let name: String?
   public let providerID: String?
   public let limit: ModelLimit?
+  public let capabilities: ModelCapabilities?
+  public let variants: [ModelVariant]?
+
+  public var variantIDs: [String] {
+    variants?.map(\.id) ?? []
+  }
+}
+
+/// What a model can actually do, derived from the live `/api/model` payload.
+public struct ModelCapabilityProfile: Equatable, Sendable {
+  public let inputModalities: [String]
+  public let outputModalities: [String]
+  public let supportsTools: Bool
+  public let reasoningVariantIDs: [String]
+  public let contextLimit: Int?
+
+  public init(
+    inputModalities: [String] = [],
+    outputModalities: [String] = [],
+    supportsTools: Bool = false,
+    reasoningVariantIDs: [String] = [],
+    contextLimit: Int? = nil
+  ) {
+    self.inputModalities = inputModalities
+    self.outputModalities = outputModalities
+    self.supportsTools = supportsTools
+    self.reasoningVariantIDs = reasoningVariantIDs
+    self.contextLimit = contextLimit
+  }
+
+  public var supportsImageInput: Bool { inputModalities.contains("image") }
+  public var supportsPDFInput: Bool { inputModalities.contains("pdf") }
+  public var supportsAudioInput: Bool { inputModalities.contains("audio") }
+  public var supportsVideoInput: Bool { inputModalities.contains("video") }
+  public var supportsImageOutput: Bool { outputModalities.contains("image") }
+  public var supportsReasoning: Bool { !reasoningVariantIDs.isEmpty }
 }
 
 public struct ModelsResponse: Decodable, Sendable {
@@ -235,6 +283,53 @@ public enum ContextMath {
       return match
     }
     return modelID
+  }
+
+  /// Capability profile for one model: exact provider+id match first,
+  /// then falls back to id alone (same model is often listed by several providers).
+  public static func modelProfile(
+    in response: ModelsResponse?,
+    modelID: String,
+    providerID: String? = nil
+  ) -> ModelCapabilityProfile? {
+    guard let response else { return nil }
+    let match: ModelInfo?
+    if let providerID, !providerID.isEmpty,
+       let exact = response.data.first(where: { $0.id == modelID && $0.providerID == providerID }) {
+      match = exact
+    } else {
+      match = response.data.first(where: { $0.id == modelID })
+    }
+    guard let match else { return nil }
+    return profile(for: match)
+  }
+
+  public static func profile(for model: ModelInfo) -> ModelCapabilityProfile {
+    ModelCapabilityProfile(
+      inputModalities: model.capabilities?.input ?? [],
+      outputModalities: model.capabilities?.output ?? [],
+      supportsTools: model.capabilities?.tools ?? false,
+      reasoningVariantIDs: model.variantIDs,
+      contextLimit: model.limit?.context
+    )
+  }
+
+  /// Profiles keyed by `"providerID/id"` plus bare `id` (first listing wins
+  /// for the bare key) so guide items can resolve either form.
+  public static func profilesByKey(in response: ModelsResponse?) -> [String: ModelCapabilityProfile] {
+    guard let response else { return [:] }
+    var result: [String: ModelCapabilityProfile] = [:]
+    for model in response.data {
+      let profile = profile(for: model)
+      let provider = model.providerID ?? ""
+      if !provider.isEmpty {
+        result["\(provider)/\(model.id)"] = profile
+      }
+      if result[model.id] == nil {
+        result[model.id] = profile
+      }
+    }
+    return result
   }
 
   public static func nextLocalMidnight(from now: Date, calendar: Calendar = .current) -> Date {

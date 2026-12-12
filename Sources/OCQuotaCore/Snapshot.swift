@@ -769,6 +769,8 @@ public struct UsageSnapshot: Sendable {
   public let providers: [ProviderCardDisplay]
   public let externalTools: [ExternalToolDisplay]
   public let antigravityActivity: AntigravityActivityInfo
+  public let modelCapabilities: ModelCapabilityProfile?
+  public let modelProfilesByKey: [String: ModelCapabilityProfile]
   public let contextResetHint: String
   public let updatedAt: Date
   public let errorMessage: String?
@@ -798,6 +800,8 @@ public struct UsageSnapshot: Sendable {
     providers: [ProviderCardDisplay] = [],
     externalTools: [ExternalToolDisplay] = [],
     antigravityActivity: AntigravityActivityInfo = AntigravityActivityInfo(),
+    modelCapabilities: ModelCapabilityProfile? = nil,
+    modelProfilesByKey: [String: ModelCapabilityProfile] = [:],
     contextResetHint: String = "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact",
     updatedAt: Date = Date(),
     errorMessage: String? = nil
@@ -826,6 +830,8 @@ public struct UsageSnapshot: Sendable {
     self.providers = providers
     self.externalTools = externalTools
     self.antigravityActivity = antigravityActivity
+    self.modelCapabilities = modelCapabilities
+    self.modelProfilesByKey = modelProfilesByKey
     self.contextResetHint = contextResetHint
     self.updatedAt = updatedAt
     self.errorMessage = errorMessage
@@ -900,6 +906,13 @@ public enum SnapshotBuilder {
       language: language
     )
     let monthlyDisplay = makeMonthlyUsage(from: monthlyStats?.data, now: now, timeZone: timeZone)
+    let resolvedProfiles = ContextMath.profilesByKey(in: models)
+    let cliProfile = localModelState.cliRecentModel.flatMap {
+      ContextMath.modelProfile(in: models, modelID: $0.id, providerID: $0.providerID)
+    }
+    let draftProfile = localModelState.desktopDraftModel.flatMap {
+      ContextMath.modelProfile(in: models, modelID: $0.id, providerID: $0.providerID)
+    }
     let activeKeys = Set((active?.data ?? [:]).keys)
     let choices = makeSessionChoices(
       recentSessions: recentSessions,
@@ -928,6 +941,8 @@ public enum SnapshotBuilder {
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
+        modelCapabilities: nil,
+        modelProfilesByKey: resolvedProfiles,
         contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
         updatedAt: now,
         errorMessage: fetchError
@@ -977,7 +992,9 @@ public enum SnapshotBuilder {
           providers: providers,
           externalTools: externalTools,
           antigravityActivity: antigravityActivity,
-          contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
+          modelCapabilities: cliProfile,
+        modelProfilesByKey: resolvedProfiles,
+        contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
         updatedAt: now
         )
       }
@@ -1025,7 +1042,9 @@ public enum SnapshotBuilder {
           providers: providers,
           externalTools: externalTools,
           antigravityActivity: antigravityActivity,
-          contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
+          modelCapabilities: draftProfile,
+        modelProfilesByKey: resolvedProfiles,
+        contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
         updatedAt: now
         )
       }
@@ -1071,6 +1090,8 @@ public enum SnapshotBuilder {
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
+        modelCapabilities: nil,
+        modelProfilesByKey: resolvedProfiles,
         contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
         updatedAt: now
       )
@@ -1082,6 +1103,7 @@ public enum SnapshotBuilder {
     let modelID = effectiveModel?.id ?? "unknown"
     let providerName = effectiveModel?.providerID ?? ""
     let modelDisplayName = ContextMath.modelDisplayName(in: models, modelID: modelID, providerID: providerName)
+    let mainProfile = ContextMath.modelProfile(in: models, modelID: modelID, providerID: providerName)
     let status: SessionStatus = activeKeys.contains(chosenID) ? .active : .recent
 
     guard let models,
@@ -1108,6 +1130,8 @@ public enum SnapshotBuilder {
         providers: providers,
         externalTools: externalTools,
         antigravityActivity: antigravityActivity,
+        modelCapabilities: mainProfile,
+        modelProfilesByKey: resolvedProfiles,
         contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
         updatedAt: now
       )
@@ -1145,6 +1169,8 @@ public enum SnapshotBuilder {
       providers: providers,
       externalTools: externalTools,
       antigravityActivity: antigravityActivity,
+      modelCapabilities: mainProfile,
+      modelProfilesByKey: resolvedProfiles,
       contextResetHint: language == .th ? "เริ่ม Session ใหม่ หรือใช้คำสั่ง /compact" : "Start a new session or run /compact",
       updatedAt: now
     )
