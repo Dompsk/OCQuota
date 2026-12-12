@@ -910,6 +910,55 @@ struct QuotaPopoverView: View {
 
   private var providersTabContent: some View {
     VStack(alignment: .leading, spacing: 8) {
+      if !snap.externalTools.isEmpty {
+        Text(store.t("เครื่องมือในเครื่อง", "Local Tools"))
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+          .padding(.top, 2)
+
+        ForEach(snap.externalTools) { tool in
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center) {
+              Text(tool.name)
+                .font(.subheadline.weight(.semibold))
+              Spacer()
+              smallBadge(tool.statusBadge, active: tool.isRunning)
+            }
+
+            Text(tool.detail)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+              .monospacedDigit()
+
+            if let pct = tool.remainingPercent {
+              progressBar(
+                ratio: Double(pct) / 100.0,
+                tint: quotaColor(remainingPercent: pct, limited: pct == 0)
+              )
+              Text(store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(quotaColor(remainingPercent: pct, limited: pct == 0))
+                .monospacedDigit()
+            }
+
+            if let urlStr = tool.dashboardURL {
+              HStack {
+                Spacer()
+                Button(tool.dashboardLabel.map { store.t("เปิด \($0) ↗", "Open \($0) ↗") } ?? store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
+                  openURL(urlStr)
+                }
+                .buttonStyle(.link)
+                .font(.caption2)
+              }
+            }
+          }
+          .padding(10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(glassSurfaceBackground(cornerRadius: 12))
+        }
+      }
+
       if snap.providers.isEmpty {
         Text(store.t("กำลังโหลดข้อมูล Providers…", "Loading providers…"))
           .font(.caption)
@@ -962,55 +1011,6 @@ struct QuotaPopoverView: View {
               HStack {
                 Spacer()
                 Button(store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
-                  openURL(urlStr)
-                }
-                .buttonStyle(.link)
-                .font(.caption2)
-              }
-            }
-          }
-          .padding(10)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(glassSurfaceBackground(cornerRadius: 12))
-        }
-      }
-
-      if !snap.externalTools.isEmpty {
-        Text(store.t("เครื่องมือในเครื่อง", "Local Tools"))
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
-          .padding(.top, 2)
-
-        ForEach(snap.externalTools) { tool in
-          VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center) {
-              Text(tool.name)
-                .font(.subheadline.weight(.semibold))
-              Spacer()
-              smallBadge(tool.statusBadge, active: tool.isRunning)
-            }
-
-            Text(tool.detail)
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-              .monospacedDigit()
-
-            if let pct = tool.remainingPercent {
-              progressBar(
-                ratio: Double(pct) / 100.0,
-                tint: quotaColor(remainingPercent: pct, limited: pct == 0)
-              )
-              Text(store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(quotaColor(remainingPercent: pct, limited: pct == 0))
-                .monospacedDigit()
-            }
-
-            if let urlStr = tool.dashboardURL {
-              HStack {
-                Spacer()
-                Button(tool.dashboardLabel.map { store.t("เปิด \($0) ↗", "Open \($0) ↗") } ?? store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
                   openURL(urlStr)
                 }
                 .buttonStyle(.link)
