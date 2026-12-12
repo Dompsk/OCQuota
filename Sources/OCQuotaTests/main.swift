@@ -603,6 +603,20 @@ do {
     ["openrouter-on", "google-on", "deepseek-on", "openrouter-off", "ollama-off"]
   )
 
+  // Local tools: connected/active first, stable within a tier
+  let toolFixture: [ExternalToolDisplay] = [
+    ExternalToolDisplay(id: "claude", name: "Claude", statusBadge: "installed", isRunning: false, detail: "-", isConnected: false),
+    ExternalToolDisplay(id: "gemini-cli", name: "Gemini CLI", statusBadge: "signed in", isRunning: false, detail: "-", isConnected: true),
+    ExternalToolDisplay(id: "codex-cli", name: "Codex CLI", statusBadge: "7% left", isRunning: true, detail: "-", remainingPercent: 7, isConnected: true),
+    ExternalToolDisplay(id: "antigravity", name: "Antigravity", statusBadge: "running", isRunning: true, detail: "-", isConnected: true),
+    ExternalToolDisplay(id: "claude-code", name: "Claude Code", statusBadge: "installed", isRunning: false, detail: "-", isConnected: false),
+  ]
+  expect(
+    "tools sorted connected-first stable",
+    ExternalToolDisplay.sortedForDisplay(toolFixture).map(\.id),
+    ["codex-cli", "antigravity", "gemini-cli", "claude", "claude-code"]
+  )
+
   let dsJSON = """
   { "is_available": true, "balance_infos": [ { "currency": "USD", "total_balance": "12.50", "granted_balance": "2.00", "topped_up_balance": "10.50" } ] }
   """
