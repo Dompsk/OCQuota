@@ -9,6 +9,8 @@ struct CapabilityBadgeRow: View {
   /// When true, also show a muted "cannot generate images" pill. The guide uses
   /// this to answer the generation question directly; the popover keeps only positives.
   var includeImageGenerationNegative: Bool = false
+  /// When set (compact view), show at most this many pills on one row plus a "+N" pill.
+  var singleRowLimit: Int? = nil
 
   private struct Badge {
     let text: String
@@ -43,35 +45,52 @@ struct CapabilityBadgeRow: View {
     } else if includeImageGenerationNegative {
       result.append(Badge(text: th ? "สร้างภาพ: ไม่ได้" : "No image gen", systemImage: "wand.and.stars", active: false))
     }
+    if let limit = singleRowLimit, result.count > limit {
+      let overflow = result.count - limit
+      result = Array(result.prefix(limit)) + [Badge(text: "+\(overflow)", systemImage: "ellipsis", active: false)]
+    }
     return result
   }
 
   var body: some View {
     if !badges.isEmpty {
-      VStack(alignment: .leading, spacing: 4) {
-        ForEach(Array(badges.chunked(into: 4).enumerated()), id: \.offset) { _, row in
-          HStack(spacing: 4) {
-            ForEach(row, id: \.text) { badge in
-              HStack(spacing: 3) {
-                Image(systemName: badge.systemImage)
-                  .font(.system(size: 8, weight: .semibold))
-                Text(badge.text)
-                  .font(.system(size: 9, weight: .semibold))
+      if singleRowLimit != nil {
+        HStack(spacing: 4) {
+          ForEach(badges, id: \.text) { badge in
+            badgePill(badge)
+          }
+        }
+      } else {
+        VStack(alignment: .leading, spacing: 4) {
+          ForEach(Array(badges.chunked(into: 4).enumerated()), id: \.offset) { _, row in
+            HStack(spacing: 4) {
+              ForEach(row, id: \.text) { badge in
+                badgePill(badge)
               }
-              .foregroundStyle(badge.active ? Color.primary.opacity(0.92) : Color.secondary)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(
-                Capsule().fill(Color.primary.opacity(badge.active ? 0.12 : 0.05))
-              )
-              .overlay(
-                Capsule().strokeBorder(Color.primary.opacity(badge.active ? 0.20 : 0.08), lineWidth: 0.6)
-              )
             }
           }
         }
       }
     }
+  }
+
+  @ViewBuilder
+  private func badgePill(_ badge: Badge) -> some View {
+    HStack(spacing: 3) {
+      Image(systemName: badge.systemImage)
+        .font(.system(size: 8, weight: .semibold))
+      Text(badge.text)
+        .font(.system(size: 9, weight: .semibold))
+    }
+    .foregroundStyle(badge.active ? Color.primary.opacity(0.92) : Color.secondary)
+    .padding(.horizontal, 6)
+    .padding(.vertical, 2)
+    .background(
+      Capsule().fill(Color.primary.opacity(badge.active ? 0.12 : 0.05))
+    )
+    .overlay(
+      Capsule().strokeBorder(Color.primary.opacity(badge.active ? 0.20 : 0.08), lineWidth: 0.6)
+    )
   }
 }
 
@@ -79,6 +98,8 @@ struct CapabilityBadgeRow: View {
 struct CapabilitySuitabilityLine: View {
   let profile: ModelCapabilityProfile?
   let language: AppLanguage
+  /// Compact view passes 1 so the line truncates instead of pushing the footer out.
+  var lineLimit: Int? = nil
 
   var body: some View {
     if let profile {
@@ -87,7 +108,9 @@ struct CapabilitySuitabilityLine: View {
         Text("\(language == .th ? "เหมาะกับ" : "Good for"): \(tags.joined(separator: " · "))")
           .font(.caption2)
           .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
+          .lineLimit(lineLimit)
+          .truncationMode(.tail)
+          .fixedSize(horizontal: false, vertical: lineLimit == nil)
       }
     }
   }
