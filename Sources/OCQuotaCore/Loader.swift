@@ -1058,7 +1058,7 @@ public struct UsageLoader: Sendable {
       ) {
         list.append(groqCard)
       }
-      return list
+      return ProviderFormatter.sortedForDisplay(list)
     }
 
     do {
