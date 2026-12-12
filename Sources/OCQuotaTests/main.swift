@@ -92,6 +92,19 @@ do {
   let byKey = ContextMath.profilesByKey(in: capsModels)
   expect("profilesByKey full provider/id key", byKey["opencode-go/kimi-k3"]?.supportsImageInput, true)
   expect("profilesByKey bare id key", byKey["big-pickle"]?.supportsTools, true)
+
+  expect(
+    "suitableForTags EN kimi",
+    kimi?.suitableForTags(language: .en),
+    ["Image/screenshot tasks", "Video analysis", "Multi-step reasoning", "Agentic tool use", "Large codebases/docs (1M+)"]
+  )
+  expect(
+    "suitableForTags TH kimi",
+    kimi?.suitableForTags(language: .th),
+    ["งานที่มีภาพหรือ screenshot", "วิเคราะห์วิดีโอ", "งานที่ต้องคิดหลายขั้น", "งาน agent ใช้เครื่องมือ", "เอกสาร/โค้ดขนาดใหญ่ (1M+)"]
+  )
+  expect("suitableForTags image-gen only", draw?.suitableForTags(language: .en), ["Image generation"])
+  expect("suitableForTags empty profile", ModelCapabilityProfile().suitableForTags(language: .en), [])
 }
 
 let weeklySample = SnapshotBuilder.makeWeeklyActivityPoints(
