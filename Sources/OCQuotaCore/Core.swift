@@ -112,6 +112,36 @@ public struct ModelCapabilityProfile: Equatable, Sendable {
   public var supportsVideoInput: Bool { inputModalities.contains("video") }
   public var supportsImageOutput: Bool { outputModalities.contains("image") }
   public var supportsReasoning: Bool { !reasoningVariantIDs.isEmpty }
+
+  /// Short "good for" tags derived from the capability flags, in priority order.
+  public func suitableForTags(language: DisplayLanguage = .th) -> [String] {
+    var tags: [String] = []
+    if supportsImageInput {
+      tags.append(language == .th ? "งานที่มีภาพหรือ screenshot" : "Image/screenshot tasks")
+    }
+    if supportsVideoInput {
+      tags.append(language == .th ? "วิเคราะห์วิดีโอ" : "Video analysis")
+    }
+    if supportsPDFInput {
+      tags.append(language == .th ? "อ่านเอกสาร PDF" : "Reading PDF documents")
+    }
+    if supportsAudioInput {
+      tags.append(language == .th ? "งานเสียง" : "Audio tasks")
+    }
+    if supportsReasoning {
+      tags.append(language == .th ? "งานที่ต้องคิดหลายขั้น" : "Multi-step reasoning")
+    }
+    if supportsTools {
+      tags.append(language == .th ? "งาน agent ใช้เครื่องมือ" : "Agentic tool use")
+    }
+    if (contextLimit ?? 0) >= 1_000_000 {
+      tags.append(language == .th ? "เอกสาร/โค้ดขนาดใหญ่ (1M+)" : "Large codebases/docs (1M+)")
+    }
+    if supportsImageOutput {
+      tags.append(language == .th ? "สร้างภาพ" : "Image generation")
+    }
+    return tags
+  }
 }
 
 public struct ModelsResponse: Decodable, Sendable {
