@@ -564,13 +564,6 @@ struct QuotaPopoverView: View {
           .font(.subheadline)
           .foregroundStyle(.secondary)
       }
-      CapabilityBadgeRow(
-        profile: snap.modelCapabilities,
-        language: store.language,
-        includeImageGenerationNegative: false
-      )
-      CapabilitySuitabilityLine(profile: snap.modelCapabilities, language: store.language)
-
       if snap.availableSessions.count > 1 {
         sessionSwitcherRow
       } else if !snap.sessionName.isEmpty {
