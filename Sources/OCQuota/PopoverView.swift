@@ -69,6 +69,11 @@ struct QuotaPopoverView: View {
           withAnimation(.spring(response: 0.28, dampingFraction: 0.76)) {
             store.selectedTab = tab
           }
+          if tab == .providers {
+            // Re-check provider connections whenever the tab is opened;
+            // sorting then re-pins connected providers to the top automatically.
+            store.refresh()
+          }
         } label: {
           Text(tab.label(for: store.language))
             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .rounded))
