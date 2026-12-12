@@ -70,9 +70,9 @@ struct QuotaPopoverView: View {
             store.selectedTab = tab
           }
           if tab == .providers {
-            // Re-check provider connections whenever the tab is opened;
-            // sorting then re-pins connected providers to the top automatically.
-            store.refresh()
+            // Force re-check on open: bypasses caches and scanner throttles so
+            // tool/provider connection state (and its ordering) is always fresh.
+            store.refresh(force: true)
           }
         } label: {
           Text(tab.label(for: store.language))
