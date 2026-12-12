@@ -544,6 +544,12 @@ struct QuotaPopoverView: View {
         }
       }
 
+      CapabilityBadgeRow(
+        profile: snap.modelCapabilities,
+        language: store.language,
+        includeImageGenerationNegative: false
+      )
+
       if snap.availableSessions.count > 1 {
         sessionSwitcherRow
       } else if !snap.sessionName.isEmpty {

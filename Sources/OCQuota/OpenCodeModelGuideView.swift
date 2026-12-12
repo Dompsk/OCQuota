@@ -101,6 +101,12 @@ struct OpenCodeModelGuideView: View {
         .lineLimit(1)
         .textSelection(.enabled)
 
+      CapabilityBadgeRow(
+        profile: store.snapshot.modelProfilesByKey[item.modelRef] ?? store.snapshot.modelProfilesByKey[item.id],
+        language: store.language,
+        includeImageGenerationNegative: true
+      )
+
       if let quota = item.quota {
         Text(store.t(
           "ต่อ 5 ชม. ≈ \(quota.five.formatted()) · สัปดาห์ ≈ \(quota.week.formatted()) · เดือน ≈ \(quota.month.formatted()) คำขอ",
