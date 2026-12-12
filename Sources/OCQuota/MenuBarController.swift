@@ -105,7 +105,7 @@ final class MenuBarController: NSObject {
 
   private let panelWidth: CGFloat = 446
   private let expandedPanelHeight: CGFloat = 602
-  private let compactPanelHeight: CGFloat = 294
+  private let compactPanelHeight: CGFloat = 346
 
   private var currentPanelHeight: CGFloat {
     if store.menuDropdownCompact && !store.showSettings && !store.isGuideOpen {
@@ -512,7 +512,7 @@ struct MenuBarDropdownWrapperView: View {
 
     let targetContentHeight: CGFloat = {
       if store.showSettings || store.isGuideOpen { return 538 }
-      if isCompactNow { return 244 }
+      if isCompactNow { return 296 }
       return 552
     }()
 

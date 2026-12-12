@@ -155,6 +155,13 @@ struct QuotaPopoverView: View {
             tint: levelColor(snap.level)
           )
 
+          CapabilityBadgeRow(
+            profile: snap.modelCapabilities,
+            language: store.language,
+            includeImageGenerationNegative: false
+          )
+          CapabilitySuitabilityLine(profile: snap.modelCapabilities, language: store.language)
+
           HStack(spacing: 6) {
             Text("\(store.t("ใช้", "Used")) \(ContextMath.compactCount(snap.used)) / \(ContextMath.compactCount(snap.limit))")
               .font(.caption2)
@@ -193,10 +200,6 @@ struct QuotaPopoverView: View {
           .foregroundStyle(.secondary)
       }
 
-      if store.scanAntigravity {
-        compactAntigravitySection
-      }
-
       HStack(spacing: 8) {
         if let orCard = snap.providers.first(where: { $0.id == "openrouter" && $0.isOnline }),
            let pct = orCard.progressRemainingPercent
@@ -215,134 +218,6 @@ struct QuotaPopoverView: View {
         Spacer(minLength: 4)
       }
       .padding(.horizontal, 2)
-    }
-  }
-
-  private var compactAntigravitySection: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Button {
-        store.toggleCompactAGDetail()
-      } label: {
-        HStack(spacing: 5) {
-          Text("AG \(store.agPercentDisplayShort)")
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
-          Text(store.agStatus.resetText)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-          Spacer()
-          Image(systemName: store.compactShowAGDetail ? "chevron.up" : "chevron.down")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(store.t("รายละเอียด Antigravity", "Antigravity details"))
-
-      if store.compactShowAGDetail {
-        VStack(alignment: .leading, spacing: 6) {
-          HStack(spacing: 4) {
-            Text(store.agSelectedModel)
-              .font(.caption.weight(.semibold))
-            if let model = snap.antigravityActivity.detectedModel, !model.isEmpty {
-              Text("· \(model)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-            Spacer()
-            Text("\(store.agQuotaEstimate.turnsUsedInWindow)/\(store.agQuotaEstimate.referenceTurns)")
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-              .monospacedDigit()
-          }
-
-          progressBar(
-            ratio: Double(store.agQuotaEstimate.percent) / 100.0,
-            tint: quotaColor(remainingPercent: store.agQuotaEstimate.percent, limited: store.agQuotaEstimate.percent == 0)
-          )
-
-          HStack(spacing: 6) {
-            Button(store.t("เริ่มรอบ 5 ชม.", "Start 5h window")) {
-              store.startAntigravity5hWindow()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-
-            Button(store.t("ใช้เวลาอัตโนมัติ", "Auto")) {
-              store.resetAntigravityToAuto()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .disabled(store.agManualResetAt == nil)
-
-            Button(store.t("เปิด Antigravity", "Open Antigravity")) {
-              store.openAntigravityApp()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-          }
-
-          HStack(spacing: 6) {
-            DatePicker(
-              store.t("รีเซ็ตเวลา", "Reset time"),
-              selection: $store.agPickerDate,
-              displayedComponents: [.hourAndMinute]
-            )
-            .labelsHidden()
-            .controlSize(.mini)
-
-            Button(store.t("ตั้งเวลา", "Set time")) {
-              store.applyAntigravityPickerTime()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-
-            Spacer()
-
-            Picker(store.t("รอบอ้างอิง", "Reference"), selection: $store.agQuotaReferenceTurns) {
-              ForEach(UsageStore.agQuotaReferencePresets, id: \.self) { preset in
-                Text("\(preset)").tag(preset)
-              }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .controlSize(.mini)
-            .onChange(of: store.agQuotaReferenceTurns) { _, newValue in
-              store.setAntigravityQuotaReferenceTurns(newValue)
-            }
-          }
-
-          HStack(spacing: 6) {
-            Text(store.t("ตั้ง % คงเหลือเอง", "Set remaining %"))
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-            ForEach([100, 75, 50, 25], id: \.self) { pct in
-              Button("\(pct)%") {
-                store.setAntigravityManualPercent(pct)
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.mini)
-              .disabled(store.agManualRemainingPercent == pct)
-            }
-            if store.agManualRemainingPercent != nil {
-              Button(store.t("ล้าง", "Clear")) {
-                store.setAntigravityManualPercent(nil)
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.mini)
-            }
-          }
-        }
-        .padding(10)
-        .background(glassSurfaceBackground(cornerRadius: 12))
-      }
     }
   }
 
@@ -549,6 +424,7 @@ struct QuotaPopoverView: View {
         language: store.language,
         includeImageGenerationNegative: false
       )
+      CapabilitySuitabilityLine(profile: snap.modelCapabilities, language: store.language)
 
       if snap.availableSessions.count > 1 {
         sessionSwitcherRow
