@@ -533,7 +533,8 @@ public enum LocalToolInspector {
           isRunning: hasGeminiOAuth,
           detail: detail,
           dashboardURL: "https://aistudio.google.com/usage",
-          dashboardLabel: "AI Studio"
+          dashboardLabel: "AI Studio",
+          isConnected: geminiAccount != nil
         )
       )
     }
@@ -549,7 +550,8 @@ public enum LocalToolInspector {
           isRunning: claudeRunning,
           detail: language == .th ? "โควต้าและรอบรีเซ็ตของ Claude ดูได้จากหน้า Usage บนเว็บ" : "View Claude quota and reset times on the Usage page",
           dashboardURL: "https://claude.ai/settings/usage",
-          dashboardLabel: "Claude Usage"
+          dashboardLabel: "Claude Usage",
+          isConnected: claudeRunning
         )
       )
     }
@@ -587,7 +589,8 @@ public enum LocalToolInspector {
           isRunning: hasRecent,
           detail: detailParts.joined(separator: " · "),
           dashboardURL: "https://claude.ai/settings/usage",
-          dashboardLabel: "Claude Usage"
+          dashboardLabel: "Claude Usage",
+          isConnected: hasRecent || claudeSummary?.modelName != nil
         )
       )
     }
@@ -637,7 +640,8 @@ public enum LocalToolInspector {
           detail: detailParts.joined(separator: " · "),
           dashboardURL: "https://chatgpt.com/codex/settings/usage",
           dashboardLabel: "Codex Usage",
-          remainingPercent: codexSummary?.rateLimitRemainingPercent
+          remainingPercent: codexSummary?.rateLimitRemainingPercent,
+          isConnected: fm.fileExists(atPath: "\(home)/.codex/auth.json")
         )
       )
     }
@@ -653,7 +657,8 @@ public enum LocalToolInspector {
           name: "Antigravity",
           statusBadge: agRunning ? (language == .th ? "กำลังเปิดอยู่" : "Running") : (language == .th ? "ติดตั้งแล้ว" : "Installed"),
           isRunning: agRunning,
-          detail: language == .th ? (apps.isEmpty ? "กำลังทำงานบนเครื่อง" : "ติดตั้ง: Antigravity \(apps)") : (apps.isEmpty ? "Running locally" : "Installed: Antigravity \(apps)")
+          detail: language == .th ? (apps.isEmpty ? "กำลังทำงานบนเครื่อง" : "ติดตั้ง: Antigravity \(apps)") : (apps.isEmpty ? "Running locally" : "Installed: Antigravity \(apps)"),
+          isConnected: agRunning
         )
       )
     }
@@ -670,12 +675,13 @@ public enum LocalToolInspector {
           isRunning: ocRunning,
           detail: "OpenCode CLI/App (\(verText))",
           dashboardURL: "https://opencode.ai/console",
-          dashboardLabel: "Console"
+          dashboardLabel: "Console",
+          isConnected: openCodeVersion != nil
         )
       )
     }
 
-    return tools
+    return ExternalToolDisplay.sortedForDisplay(tools)
   }
 }
 

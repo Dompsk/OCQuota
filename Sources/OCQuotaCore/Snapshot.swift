@@ -703,6 +703,9 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
   public let dashboardURL: String?
   public let dashboardLabel: String?
   public let remainingPercent: Int?
+  /// True when the tool is actually linked on this machine (signed in,
+  /// authenticated, server responding) as opposed to merely installed.
+  public let isConnected: Bool
 
   public init(
     id: String,
@@ -712,7 +715,8 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     detail: String,
     dashboardURL: String? = nil,
     dashboardLabel: String? = nil,
-    remainingPercent: Int? = nil
+    remainingPercent: Int? = nil,
+    isConnected: Bool = false
   ) {
     self.id = id
     self.name = name
@@ -722,6 +726,26 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     self.dashboardURL = dashboardURL
     self.dashboardLabel = dashboardLabel
     self.remainingPercent = remainingPercent
+    self.isConnected = isConnected
+  }
+
+  /// Connected/active local tools first (quota-bearing or connected+running,
+  /// then connected, then installed-only), stable within each tier. Applied
+  /// on every scan so login/logout/launch changes re-order automatically.
+  public static func sortedForDisplay(_ tools: [ExternalToolDisplay]) -> [ExternalToolDisplay] {
+    func tier(of tool: ExternalToolDisplay) -> Int {
+      if tool.remainingPercent != nil { return 0 }
+      if tool.isConnected && tool.isRunning { return 0 }
+      if tool.isConnected { return 1 }
+      return 2
+    }
+    return tools.enumerated()
+      .sorted { lhs, rhs in
+        let lt = tier(of: lhs.element)
+        let rt = tier(of: rhs.element)
+        return lt != rt ? lt < rt : lhs.offset < rhs.offset
+      }
+      .map(\.element)
   }
 }
 
