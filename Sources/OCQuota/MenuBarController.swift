@@ -368,10 +368,13 @@ final class MenuBarController: NSObject {
     let originY = topY - height
 
     store.menuAnchorWidth = max(96, buttonFrame.width + 20)
+    // When the panel is already on screen (compact/full toggle, Settings or
+    // guide opening), animate the frame instead of teleporting it while the
+    // shell inside springs to its new height.
     panel.setFrame(
       NSRect(x: round(clampedX), y: round(originY), width: panelWidth, height: height),
       display: true,
-      animate: false
+      animate: panel.isVisible
     )
   }
 
@@ -611,10 +614,10 @@ struct MenuBarDropdownWrapperView: View {
         x: 0,
         y: shown ? 10 : 0
       )
-      .animation(.spring(response: 0.44, dampingFraction: 0.74), value: shown)
-      .animation(.spring(response: 0.36, dampingFraction: 0.78), value: revealed)
+      // No implicit animations for `shown`/`revealed`: MenuBarController already
+      // wraps those in explicit withAnimation springs (expand/collapse), and
+      // stacking implicit springs on the same values made the unfurl jitter.
       .animation(.spring(response: 0.34, dampingFraction: 0.76), value: store.menuDropdownCompact)
-      .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.compactShowAGDetail)
       .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.showSettings)
       .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.isGuideOpen)
       .preferredColorScheme(.dark)
