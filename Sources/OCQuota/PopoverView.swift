@@ -910,120 +910,185 @@ struct QuotaPopoverView: View {
 
   private var providersTabContent: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if !snap.externalTools.isEmpty {
-        Text(store.t("เครื่องมือในเครื่อง", "Local Tools"))
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
-          .padding(.top, 2)
-
-        ForEach(snap.externalTools) { tool in
-          VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center) {
-              Text(tool.name)
-                .font(.subheadline.weight(.semibold))
-              Spacer()
-              smallBadge(tool.statusBadge, active: tool.isRunning)
-            }
-
-            Text(tool.detail)
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-              .monospacedDigit()
-
-            if let pct = tool.remainingPercent {
-              progressBar(
-                ratio: Double(pct) / 100.0,
-                tint: quotaColor(remainingPercent: pct, limited: pct == 0)
-              )
-              Text(store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(quotaColor(remainingPercent: pct, limited: pct == 0))
-                .monospacedDigit()
-            }
-
-            if let urlStr = tool.dashboardURL {
-              HStack {
-                Spacer()
-                Button(tool.dashboardLabel.map { store.t("เปิด \($0) ↗", "Open \($0) ↗") } ?? store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
-                  openURL(urlStr)
-                }
-                .buttonStyle(.link)
-                .font(.caption2)
-              }
-            }
-          }
-          .padding(10)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(glassSurfaceBackground(cornerRadius: 12))
-        }
-      }
-
-      if snap.providers.isEmpty {
+      if snap.externalTools.isEmpty && snap.providers.isEmpty {
         Text(store.t("กำลังโหลดข้อมูล Providers…", "Loading providers…"))
           .font(.caption)
           .foregroundStyle(.secondary)
           .padding(10)
       } else {
-        ForEach(snap.providers) { provider in
-          VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center) {
-              Text(provider.name)
-                .font(.subheadline.weight(.semibold))
-              Spacer()
-              smallBadge(provider.statusBadge, active: provider.isOnline)
-            }
-
-            Text(provider.primaryMetric)
-              .font(.caption.weight(.medium))
-              .fixedSize(horizontal: false, vertical: true)
-              .monospacedDigit()
-
-            if let pct = provider.progressRemainingPercent {
-              progressBar(
-                ratio: Double(pct) / 100.0,
-                tint: quotaColor(remainingPercent: pct, limited: pct == 0)
-              )
-            }
-
-            if let secondary = provider.secondaryMetric {
-              Text(secondary)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .monospacedDigit()
-            }
-
-            if let reset = provider.resetText {
-              HStack(spacing: 4) {
-                Image(systemName: "clock.arrow.circlepath")
-                  .font(.caption2)
-                  .foregroundStyle(.secondary)
-                Text(reset)
-                  .font(.caption2)
-                  .foregroundStyle(.secondary)
-                  .fixedSize(horizontal: false, vertical: true)
-                  .monospacedDigit()
-              }
-            }
-
-            if let urlStr = provider.dashboardURL {
-              HStack {
-                Spacer()
-                Button(store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
-                  openURL(urlStr)
-                }
-                .buttonStyle(.link)
-                .font(.caption2)
-              }
-            }
+        if !connectedItems.isEmpty {
+          sectionHeader(store.t("เชื่อมต่ออยู่", "Connected"))
+          ForEach(connectedItems) { item in
+            displayItem(item)
           }
-          .padding(10)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(glassSurfaceBackground(cornerRadius: 12))
+        }
+        if !otherItems.isEmpty {
+          sectionHeader(store.t("อื่นๆ", "Other"))
+          ForEach(otherItems) { item in
+            displayItem(item)
+          }
         }
       }
     }
+  }
+
+  private enum ProviderDisplayItem: Identifiable {
+    case tool(ExternalToolDisplay)
+    case provider(ProviderCardDisplay)
+
+    var id: String {
+      switch self {
+      case .tool(let tool): return "tool-\(tool.id)"
+      case .provider(let provider): return "provider-\(provider.id)"
+      }
+    }
+
+    var tier: Int {
+      switch self {
+      case .tool(let tool): return tool.displayTier
+      case .provider(let provider): return provider.displayTier
+      }
+    }
+  }
+
+  /// Tools and providers merged into one connected-first ordering, stable
+  /// within a tier (tools before providers), so quota-bearing items such as
+  /// Codex and OpenRouter sit next to each other at the top.
+  private var unifiedDisplayItems: [ProviderDisplayItem] {
+    let tools: [ProviderDisplayItem] = snap.externalTools.map(ProviderDisplayItem.tool)
+    let providers: [ProviderDisplayItem] = snap.providers.map(ProviderDisplayItem.provider)
+    return (tools + providers).enumerated()
+      .sorted { lhs, rhs in
+        let lt = lhs.element.tier
+        let rt = rhs.element.tier
+        return lt != rt ? lt < rt : lhs.offset < rhs.offset
+      }
+      .map(\.element)
+  }
+
+  private var connectedItems: [ProviderDisplayItem] {
+    unifiedDisplayItems.filter { $0.tier < 3 }
+  }
+
+  private var otherItems: [ProviderDisplayItem] {
+    unifiedDisplayItems.filter { $0.tier >= 3 }
+  }
+
+  private func sectionHeader(_ title: String) -> some View {
+    Text(title)
+      .font(.caption.weight(.semibold))
+      .foregroundStyle(.secondary)
+      .padding(.top, 2)
+  }
+
+  @ViewBuilder
+  private func displayItem(_ item: ProviderDisplayItem) -> some View {
+    switch item {
+    case .tool(let tool):
+      toolCard(tool)
+    case .provider(let provider):
+      providerCard(provider)
+    }
+  }
+
+  private func toolCard(_ tool: ExternalToolDisplay) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(alignment: .center) {
+        Text(tool.name)
+          .font(.subheadline.weight(.semibold))
+        Spacer()
+        smallBadge(tool.statusBadge, active: tool.isRunning)
+      }
+
+      Text(tool.detail)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .monospacedDigit()
+
+      if let pct = tool.remainingPercent {
+        progressBar(
+          ratio: Double(pct) / 100.0,
+          tint: quotaColor(remainingPercent: pct, limited: pct == 0)
+        )
+        Text(store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
+          .font(.caption2.weight(.medium))
+          .foregroundStyle(quotaColor(remainingPercent: pct, limited: pct == 0))
+          .monospacedDigit()
+      }
+
+      if let urlStr = tool.dashboardURL {
+        HStack {
+          Spacer()
+          Button(tool.dashboardLabel.map { store.t("เปิด \($0) ↗", "Open \($0) ↗") } ?? store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
+            openURL(urlStr)
+          }
+          .buttonStyle(.link)
+          .font(.caption2)
+        }
+      }
+    }
+    .padding(10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(glassSurfaceBackground(cornerRadius: 12))
+  }
+
+  private func providerCard(_ provider: ProviderCardDisplay) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(alignment: .center) {
+        Text(provider.name)
+          .font(.subheadline.weight(.semibold))
+        Spacer()
+        smallBadge(provider.statusBadge, active: provider.isOnline)
+      }
+
+      Text(provider.primaryMetric)
+        .font(.caption.weight(.medium))
+        .fixedSize(horizontal: false, vertical: true)
+        .monospacedDigit()
+
+      if let pct = provider.progressRemainingPercent {
+        progressBar(
+          ratio: Double(pct) / 100.0,
+          tint: quotaColor(remainingPercent: pct, limited: pct == 0)
+        )
+      }
+
+      if let secondary = provider.secondaryMetric {
+        Text(secondary)
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .monospacedDigit()
+      }
+
+      if let reset = provider.resetText {
+        HStack(spacing: 4) {
+          Image(systemName: "clock.arrow.circlepath")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+          Text(reset)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .monospacedDigit()
+        }
+      }
+
+      if let urlStr = provider.dashboardURL {
+        HStack {
+          Spacer()
+          Button(store.t("เปิด Dashboard ↗", "Open Dashboard ↗")) {
+            openURL(urlStr)
+          }
+          .buttonStyle(.link)
+          .font(.caption2)
+        }
+      }
+    }
+    .padding(10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(glassSurfaceBackground(cornerRadius: 12))
   }
 
   // MARK: - Footer
