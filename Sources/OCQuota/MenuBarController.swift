@@ -100,6 +100,7 @@ final class MenuBarController: NSObject {
   private var openAnimWorkItem: DispatchWorkItem?
   private var contentRevealWorkItem: DispatchWorkItem?
   private var hidePanelWorkItem: DispatchWorkItem?
+  private var resizeWorkItem: DispatchWorkItem?
   private var globalClickMonitor: Any?
   private var localClickMonitor: Any?
 
@@ -344,11 +345,27 @@ final class MenuBarController: NSObject {
   }
 
   func resizeDropdownForCurrentMode() {
-    guard let panel = dropdownPanel else { return }
-    positionDropdown(panel)
+    guard let panel = dropdownPanel, panel.isVisible else { return }
+    resizeWorkItem?.cancel()
+    let effectiveCompact = store.menuDropdownCompact && !store.showSettings && !store.isGuideOpen
+    if effectiveCompact {
+      // Shrink path (OpenBotBar-style): let the shell spring down first,
+      // then resize the panel to match once the animation settles, so the
+      // panel edge never teleports or clips the content mid-animation.
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, self.store.menuDropdownCompact, !self.store.showSettings, !self.store.isGuideOpen,
+              let panel = self.dropdownPanel, panel.isVisible else { return }
+        self.positionDropdown(panel)
+      }
+      resizeWorkItem = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
+    } else {
+      // Grow path: enlarge the panel first so the springing shell is never clipped.
+      positionDropdown(panel)
+    }
   }
 
-  private func positionDropdown(_ panel: KeyablePanel) {
+  private func positionDropdown(_ panel: KeyablePanel, heightOverride: CGFloat? = nil) {
     let screen = statusItem.button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
@@ -360,7 +377,7 @@ final class MenuBarController: NSObject {
       buttonFrame = NSRect(x: visible.maxX - panelWidth / 2 - 12, y: visible.maxY, width: 108, height: 24)
     }
 
-    let height = currentPanelHeight
+    let height = heightOverride ?? currentPanelHeight
     let rawX = buttonFrame.midX - panelWidth / 2
     let clampedX = max(visible.minX + 4, min(rawX, visible.maxX - panelWidth - 4))
     // Flush right against the bottom edge of the macOS menu bar so the notch emerges directly out of it!
@@ -380,6 +397,9 @@ final class MenuBarController: NSObject {
     hidePanelWorkItem?.cancel()
     openAnimWorkItem?.cancel()
     contentRevealWorkItem?.cancel()
+    resizeWorkItem?.cancel()
+
+    store.refresh()
 
     let panel = ensurePanel()
     let wasAlreadyShown = store.menuDropdownShown && panel.isVisible
@@ -427,6 +447,7 @@ final class MenuBarController: NSObject {
     openAnimWorkItem?.cancel()
     contentRevealWorkItem?.cancel()
     hidePanelWorkItem?.cancel()
+    resizeWorkItem?.cancel()
     removeOutsideClickMonitor()
 
     // Stage 1: Quickly blur/fade content while shell smoothly retracts back into the menu bar
@@ -614,7 +635,6 @@ struct MenuBarDropdownWrapperView: View {
       .animation(.spring(response: 0.44, dampingFraction: 0.74), value: shown)
       .animation(.spring(response: 0.36, dampingFraction: 0.78), value: revealed)
       .animation(.spring(response: 0.34, dampingFraction: 0.76), value: store.menuDropdownCompact)
-      .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.compactShowAGDetail)
       .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.showSettings)
       .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.isGuideOpen)
       .preferredColorScheme(.dark)
