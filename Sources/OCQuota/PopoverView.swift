@@ -1002,19 +1002,37 @@ struct QuotaPopoverView: View {
         .monospacedDigit()
 
       if let pct = tool.remainingPercent {
+        Text("5h")
+          .font(.caption2.weight(.semibold))
+          .foregroundStyle(.secondary)
         progressBar(
           ratio: Double(pct) / 100.0,
           tint: quotaColor(remainingPercent: pct, limited: pct == 0)
         )
-        Text(tool.secondaryRemainingPercent != nil ? "5h · \(pct)%" : store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
+        Text(store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
           .font(.caption2.weight(.medium))
           .foregroundStyle(quotaColor(remainingPercent: pct, limited: pct == 0))
           .monospacedDigit()
       }
 
       if let weekly = tool.secondaryRemainingPercent {
-        Text("7d · \(weekly)%").font(.caption2).monospacedDigit()
-        progressBar(ratio: Double(weekly) / 100, tint: quotaColor(remainingPercent: weekly, limited: weekly == 0))
+        Text("7d")
+          .font(.caption2.weight(.semibold))
+          .foregroundStyle(.secondary)
+        progressBar(
+          ratio: Double(weekly) / 100.0,
+          tint: quotaColor(remainingPercent: weekly, limited: weekly == 0)
+        )
+        Text(store.t("โควต้าเหลือ \(weekly)%", "Quota left \(weekly)%"))
+          .font(.caption2.weight(.medium))
+          .foregroundStyle(quotaColor(remainingPercent: weekly, limited: weekly == 0))
+          .monospacedDigit()
+        if let reset = tool.secondaryResetText {
+          Text(reset)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
       }
 
       if let urlStr = tool.dashboardURL {

@@ -642,6 +642,8 @@ public enum LocalToolInspector {
           dashboardURL: "https://chatgpt.com/codex/settings/usage",
           dashboardLabel: "Codex Usage",
           remainingPercent: codexSummary?.rateLimitRemainingPercent,
+          secondaryRemainingPercent: codexSummary?.secondaryRateLimitRemainingPercent,
+          secondaryResetText: codexSummary?.secondaryRateLimitResetAt.map { ContextMath.formatResetCountdown(until: $0, now: Date()) },
           isConnected: fm.fileExists(atPath: "\(home)/.codex/auth.json")
         )
       )

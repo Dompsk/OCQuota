@@ -711,8 +711,9 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
   public let detail: String
   public let dashboardURL: String?
   public let dashboardLabel: String?
-  public let secondaryRemainingPercent: Int?
   public let remainingPercent: Int?
+  public let secondaryRemainingPercent: Int?
+  public let secondaryResetText: String?
   /// True when the tool is actually linked on this machine (signed in,
   /// authenticated, server responding) as opposed to merely installed.
   public let isConnected: Bool
@@ -727,6 +728,7 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     dashboardLabel: String? = nil,
     remainingPercent: Int? = nil,
     secondaryRemainingPercent: Int? = nil,
+    secondaryResetText: String? = nil,
     isConnected: Bool = false
   ) {
     self.id = id
@@ -738,6 +740,7 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     self.dashboardLabel = dashboardLabel
     self.remainingPercent = remainingPercent
     self.secondaryRemainingPercent = secondaryRemainingPercent
+    self.secondaryResetText = secondaryResetText
     self.isConnected = isConnected
   }
 
