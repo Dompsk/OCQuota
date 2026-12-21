@@ -24,6 +24,8 @@ struct QuotaPopoverView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: 416)
+      } else if store.showCodexGuide {
+        ScrollView { CodexModelGuideView(store: store) }.frame(height: 416)
       } else if store.showOCGuide {
         ScrollView(.vertical, showsIndicators: false) {
           OpenCodeModelGuideView(store: store)
@@ -234,6 +236,8 @@ struct QuotaPopoverView: View {
         Button {
           if store.showSettings {
             store.toggleSettings()
+          } else if store.showCodexGuide {
+            store.toggleCodexGuide()
           } else if store.showOCGuide {
             store.toggleOCGuide()
           } else {
@@ -257,6 +261,7 @@ struct QuotaPopoverView: View {
         Text(
           store.showSettings
             ? store.t("ตั้งค่า", "Settings")
+            : store.showCodexGuide ? store.t("คู่มือ Codex CLI", "Codex CLI Guide")
             : (store.showOCGuide ? store.t("คู่มือโมเดล OpenCode", "OpenCode Model Guide") : store.t("คู่มือ Antigravity", "Antigravity Guide"))
         )
           .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -402,7 +407,9 @@ struct QuotaPopoverView: View {
   private var openCodeTabContent: some View {
     VStack(alignment: .leading, spacing: 10) {
       contextSection
-      quotaSection
+      if snap.quotaMeters.isEmpty {
+        Text(store.t("โควต้า OpenCode · ยังไม่เชื่อมต่อ", "OpenCode quota · Not linked")).font(.caption).foregroundStyle(.secondary)
+      } else { quotaSection }
       if let daily = snap.dailyUsage {
         dailySection(daily)
       }
@@ -654,48 +661,35 @@ struct QuotaPopoverView: View {
         Text(store.t("โควต้า & เวลารีเซ็ต", "Quota & Reset"))
           .font(.caption.weight(.semibold))
           .foregroundStyle(.secondary)
-        Spacer()
-        if snap.quotaMeters.isEmpty {
-          Text(store.t("ยังไม่เชื่อมต่อบัญชี", "Not linked"))
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        }
       }
 
-      if snap.quotaMeters.isEmpty {
-        Text(store.t("ยังไม่ได้ล็อกอิน OpenCode Go / Console (กำลังใช้โมเดลฟรีหรือ API Key)", "OpenCode Go / Console not signed in (using free models or API keys)"))
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-      } else {
-        ForEach(snap.quotaMeters) { meter in
-          VStack(alignment: .leading, spacing: 4) {
-            HStack {
-              Text(meter.label)
-                .font(.caption.weight(.semibold))
-              Spacer()
-              Text(meter.remainingText)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(quotaColor(remainingPercent: meter.remainingPercent, limited: meter.limited))
-                .monospacedDigit()
-            }
-            progressBar(
-              ratio: Double(meter.usedPercent) / 100.0,
-              tint: quotaColor(remainingPercent: meter.remainingPercent, limited: meter.limited)
-            )
-            HStack(spacing: 4) {
-              Image(systemName: "clock.arrow.circlepath")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-              Text("\(store.t("รีเซ็ต:", "Resets:")) \(meter.resetText)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            }
+      ForEach(snap.quotaMeters) { meter in
+        VStack(alignment: .leading, spacing: 4) {
+          HStack {
+            Text(meter.label)
+              .font(.caption.weight(.semibold))
+            Spacer()
+            Text(meter.remainingText)
+              .font(.caption.weight(.medium))
+              .foregroundStyle(quotaColor(remainingPercent: meter.remainingPercent, limited: meter.limited))
+              .monospacedDigit()
           }
-          if meter.id != snap.quotaMeters.last?.id {
-            Divider().opacity(0.5)
+          progressBar(
+            ratio: Double(meter.usedPercent) / 100.0,
+            tint: quotaColor(remainingPercent: meter.remainingPercent, limited: meter.limited)
+          )
+          HStack(spacing: 4) {
+            Image(systemName: "clock.arrow.circlepath")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+            Text("\(store.t("รีเซ็ต:", "Resets:")) \(meter.resetText)")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
           }
+        }
+        if meter.id != snap.quotaMeters.last?.id {
+          Divider().opacity(0.5)
         }
       }
     }
@@ -722,74 +716,76 @@ struct QuotaPopoverView: View {
         .foregroundStyle(.secondary)
         .monospacedDigit()
 
-      HStack(spacing: 6) {
-        tokenChip("In", daily.tokens.input)
-        tokenChip("Out", daily.tokens.output)
-        tokenChip("Cache", daily.tokens.cache.read + daily.tokens.cache.write)
-      }
-
-      if budget.level != .disabled || store.monthlySpendUSD > 0 {
-        Divider().opacity(0.4)
-        VStack(alignment: .leading, spacing: 4) {
-          HStack {
-            Text(store.t("ค่าใช้จ่ายเดือนนี้", "Monthly Spend"))
-              .font(.caption2.weight(.medium))
-              .foregroundStyle(.secondary)
-            Spacer()
-            if budget.level != .disabled {
-              Text(String(format: "$%.2f / $%.0f (%d%%)", budget.spentUSD, budget.limitUSD, budget.usedPercent))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(budgetColor(budget.level))
-                .monospacedDigit()
-            } else {
-              Text(String(format: "$%.2f", store.monthlySpendUSD))
-                .font(.caption2.weight(.semibold))
-                .monospacedDigit()
-            }
-          }
-          if budget.level != .disabled {
-            progressBar(
-              ratio: Double(min(100, budget.usedPercent)) / 100.0,
-              tint: budgetColor(budget.level)
-            )
-          }
-          if budget.level != .disabled, let projected = budget.projectedMonthEndUSD {
-            Text(String(format: store.t("คาดการณ์สิ้นเดือน: $%.2f%@", "Projected month-end: $%.2f%@"), projected, projected > budget.limitUSD ? store.t(" (เกินงบ!)", " (over budget!)") : ""))
-              .font(.caption2)
-              .foregroundStyle(projected > budget.limitUSD ? budgetColor(.exceeded100) : .secondary)
-              .monospacedDigit()
-          }
+      DisclosureGroup(store.t("รายละเอียดการใช้งาน", "Usage details"), isExpanded: $store.showDailyDetails) {
+        HStack(spacing: 6) {
+          tokenChip("In", daily.tokens.input)
+          tokenChip("Out", daily.tokens.output)
+          tokenChip("Cache", daily.tokens.cache.read + daily.tokens.cache.write)
         }
-      }
 
-      if !daily.models.isEmpty {
-        Divider().opacity(0.4)
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(daily.models.prefix(4)) { row in
+        if budget.level != .disabled || store.monthlySpendUSD > 0 {
+          Divider().opacity(0.4)
+          VStack(alignment: .leading, spacing: 4) {
             HStack {
-              Text(row.modelID)
+              Text(store.t("ค่าใช้จ่ายเดือนนี้", "Monthly Spend"))
                 .font(.caption2.weight(.medium))
-                .lineLimit(1)
-              Spacer()
-              Text("\(row.steps) steps · \(ContextMath.compactCount(row.totalTokens))")
-                .font(.caption2)
                 .foregroundStyle(.secondary)
+              Spacer()
+              if budget.level != .disabled {
+                Text(String(format: "$%.2f / $%.0f (%d%%)", budget.spentUSD, budget.limitUSD, budget.usedPercent))
+                  .font(.caption2.weight(.semibold))
+                  .foregroundStyle(budgetColor(budget.level))
+                  .monospacedDigit()
+              } else {
+                Text(String(format: "$%.2f", store.monthlySpendUSD))
+                  .font(.caption2.weight(.semibold))
+                  .monospacedDigit()
+              }
+            }
+            if budget.level != .disabled {
+              progressBar(
+                ratio: Double(min(100, budget.usedPercent)) / 100.0,
+                tint: budgetColor(budget.level)
+              )
+            }
+            if budget.level != .disabled, let projected = budget.projectedMonthEndUSD {
+              Text(String(format: store.t("คาดการณ์สิ้นเดือน: $%.2f%@", "Projected month-end: $%.2f%@"), projected, projected > budget.limitUSD ? store.t(" (เกินงบ!)", " (over budget!)") : ""))
+                .font(.caption2)
+                .foregroundStyle(projected > budget.limitUSD ? budgetColor(.exceeded100) : .secondary)
                 .monospacedDigit()
             }
           }
         }
-      }
 
-      if !daily.weeklyActivity.isEmpty {
-        Divider().opacity(0.4)
-        weeklyBarChart(daily.weeklyActivity)
-      }
+        if !daily.models.isEmpty {
+          Divider().opacity(0.4)
+          VStack(alignment: .leading, spacing: 4) {
+            ForEach(daily.models.prefix(4)) { row in
+              HStack {
+                Text(row.modelID)
+                  .font(.caption2.weight(.medium))
+                  .lineLimit(1)
+                Spacer()
+                Text("\(row.steps) steps · \(ContextMath.compactCount(row.totalTokens))")
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+                  .monospacedDigit()
+              }
+            }
+          }
+        }
 
-      if !store.historyPoints.isEmpty,
-         store.historyPoints.contains(where: { $0.tokens > 0 || $0.steps > 0 }) {
-        Divider().opacity(0.4)
-        history30BarChart(store.historyPoints)
-      }
+        if !daily.weeklyActivity.isEmpty {
+          Divider().opacity(0.4)
+          weeklyBarChart(daily.weeklyActivity)
+        }
+
+        if !store.historyPoints.isEmpty,
+           store.historyPoints.contains(where: { $0.tokens > 0 || $0.steps > 0 }) {
+          Divider().opacity(0.4)
+          history30BarChart(store.historyPoints)
+        }
+      }.font(.caption)
 
       HStack(spacing: 4) {
         Image(systemName: "clock.arrow.circlepath")
@@ -923,9 +919,8 @@ struct QuotaPopoverView: View {
           }
         }
         if !otherItems.isEmpty {
-          sectionHeader(store.t("อื่นๆ", "Other"))
-          ForEach(otherItems) { item in
-            displayItem(item)
+          DisclosureGroup("\(store.t("อื่นๆ", "Other")) (\(otherItems.count))", isExpanded: $store.showOtherProviders) {
+            ForEach(otherItems) { item in displayItem(item) }
           }
         }
       }
@@ -992,7 +987,7 @@ struct QuotaPopoverView: View {
   }
 
   private func toolCard(_ tool: ExternalToolDisplay) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 5) {
       HStack(alignment: .center) {
         Text(tool.name)
           .font(.subheadline.weight(.semibold))
@@ -1011,10 +1006,15 @@ struct QuotaPopoverView: View {
           ratio: Double(pct) / 100.0,
           tint: quotaColor(remainingPercent: pct, limited: pct == 0)
         )
-        Text(store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
+        Text(tool.secondaryRemainingPercent != nil ? "5h · \(pct)%" : store.t("โควต้าเหลือ \(pct)%", "Quota left \(pct)%"))
           .font(.caption2.weight(.medium))
           .foregroundStyle(quotaColor(remainingPercent: pct, limited: pct == 0))
           .monospacedDigit()
+      }
+
+      if let weekly = tool.secondaryRemainingPercent {
+        Text("7d · \(weekly)%").font(.caption2).monospacedDigit()
+        progressBar(ratio: Double(weekly) / 100, tint: quotaColor(remainingPercent: weekly, limited: weekly == 0))
       }
 
       if let urlStr = tool.dashboardURL {
@@ -1028,7 +1028,7 @@ struct QuotaPopoverView: View {
         }
       }
     }
-    .padding(10)
+    .padding(9)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(glassSurfaceBackground(cornerRadius: 12))
   }
@@ -1122,6 +1122,15 @@ struct QuotaPopoverView: View {
             Label(store.t("คู่มือ Antigravity", "Antigravity Guide"), systemImage: "checkmark")
           } else {
             Text(store.t("คู่มือ Antigravity", "Antigravity Guide"))
+          }
+        }
+        Button {
+          store.toggleCodexGuide()
+        } label: {
+          if store.showCodexGuide {
+            Label(store.t("คู่มือ Codex CLI", "Codex CLI Guide"), systemImage: "checkmark")
+          } else {
+            Text(store.t("คู่มือ Codex CLI", "Codex CLI Guide"))
           }
         }
         Button {

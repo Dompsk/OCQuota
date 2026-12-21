@@ -143,11 +143,15 @@ final class UsageStore: ObservableObject {
   @Published var popoverTheme: PopoverGlassTheme
   @Published var showSettings: Bool = false
   @Published var showAGGuide: Bool = false
+  @Published var showDailyDetails = false
+  @Published var showOtherProviders = false
+  @Published var codexCopiedModelID: String?
+  @Published var showCodexGuide = false
   @Published var showOCGuide: Bool = false
   @Published var ocGuideGroup: OpenCodeModelGuideItem.Group = .go
   @Published var ocExpandedModelID: String? = nil
   @Published var ocCopiedModelID: String? = nil
-  var isGuideOpen: Bool { showAGGuide || showOCGuide }
+  var isGuideOpen: Bool { showAGGuide || showOCGuide || showCodexGuide }
   @Published var refreshIntervalSeconds: Int
   @Published var lowContextThresholdPercent: Int
   @Published var monthlyBudgetUSD: Double
@@ -335,7 +339,7 @@ final class UsageStore: ObservableObject {
     scanSettings.update(ext: savedScanTools, ag: savedScanAG)
     self.launchAtLogin = SMAppService.mainApp.status == .enabled
 
-    let resolvedAGRefTurns = Self.agQuotaReferencePresets.contains(savedAGRefTurns) ? savedAGRefTurns : 80
+    let resolvedAGRefTurns = Self.agQuotaReferencePresets.contains(savedAGRefTurns) ? savedAGRefTurns : AntigravityTracker.defaultReferenceTurns
     self.agSelectedModel = savedAGModel
     self.agManualResetAt = savedAGReset
     self.agPickerDate = savedAGReset ?? Date().addingTimeInterval(AntigravityTracker.rollingWindowSeconds)
@@ -624,6 +628,7 @@ final class UsageStore: ObservableObject {
     showAGGuide.toggle()
     if showAGGuide {
       showSettings = false
+      showCodexGuide = false
       showOCGuide = false
     }
     DispatchQueue.main.async { [weak self] in
@@ -634,6 +639,19 @@ final class UsageStore: ObservableObject {
   func toggleOCGuide() {
     showOCGuide.toggle()
     if showOCGuide {
+      showCodexGuide = false
+      showSettings = false
+      showAGGuide = false
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.onMenuDropdownSizeChanged?()
+    }
+  }
+
+  func toggleCodexGuide() {
+    showCodexGuide.toggle()
+    if showCodexGuide {
+      showOCGuide = false
       showSettings = false
       showAGGuide = false
     }
@@ -870,6 +888,7 @@ final class UsageStore: ObservableObject {
     showSettings.toggle()
     if showSettings {
       showAGGuide = false
+      showCodexGuide = false
       showOCGuide = false
     }
     DispatchQueue.main.async { [weak self] in

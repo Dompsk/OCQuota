@@ -142,7 +142,7 @@ struct OpenCodeModelGuideView: View {
       }
     }
     .padding(.horizontal, 10)
-    .padding(.vertical, 7)
+    .padding(.vertical, 6)
     .frame(maxWidth: .infinity, alignment: .leading)
     .contentShape(Rectangle())
   }

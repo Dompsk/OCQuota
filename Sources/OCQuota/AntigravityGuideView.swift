@@ -17,6 +17,11 @@ struct AntigravityModelGuideItem: Identifiable {
 
   static let allModels: [AntigravityModelGuideItem] = [
     AntigravityModelGuideItem(
+      id: "gemini-4-helium", name: "Gemini 4 Helium",
+      bestForTH: "งานเขียนโค้ดประจำวัน", bestForEN: "Everyday coding",
+      quotaNoteTH: "สมดุล", quotaNoteEN: "Balanced", tier: .moderate
+    ),
+    AntigravityModelGuideItem(
       id: "gemini-3.7-flash",
       name: "Gemini 3.7 Flash",
       bestForTH: "งานทั่วไป แก้โค้ดเล็กน้อย",
@@ -102,8 +107,8 @@ struct AntigravityGuideView: View {
           .font(.system(size: 13, weight: .bold, design: .rounded))
           .foregroundStyle(.white)
         Text(store.t(
-          "อ้างอิงรายการโมเดลและเอกสาร Antigravity ล่าสุด ณ 2 ธันวาคม 2026",
-          "Based on the latest Antigravity model catalog as of Dec 2, 2026"
+          "อ้างอิงรายการโมเดลและเอกสาร Antigravity ล่าสุด ณ 21 ธันวาคม 2026\nlow เร็วและประหยัด · medium สมดุล · high วิเคราะห์ลึก ใช้โควต้าสูง",
+          "Based on the latest Antigravity model catalog as of Dec 21, 2026\nlow is fast and light · medium is balanced · high reasons more deeply and uses more quota"
         ))
         .font(.system(size: 10))
         .foregroundStyle(.secondary)

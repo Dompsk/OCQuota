@@ -503,6 +503,7 @@ public enum LocalToolInspector {
 
     var tools: [ExternalToolDisplay] = []
 
+    let agyBin = ["/Users/dompsk/.local/bin/agy", "/Users/dompsk/.gemini/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"].first { fm.isExecutableFile(atPath: $0) }
     let geminiBin = ["/opt/homebrew/bin/gemini", "/usr/local/bin/gemini"].first { fm.isExecutableFile(atPath: $0) }
     let accountsPath = "\(home)/.gemini/google_accounts.json"
     let oauthPath = "\(home)/.gemini/oauth_creds.json"
@@ -642,6 +643,101 @@ public enum LocalToolInspector {
           dashboardLabel: "Codex Usage",
           remainingPercent: codexSummary?.rateLimitRemainingPercent,
           isConnected: fm.fileExists(atPath: "\(home)/.codex/auth.json")
+        )
+      )
+    }
+
+    // AGY CLI (Antigravity) - quota via `agy usage --json`
+    let agyVersionPath = home + "/.gemini/bin/agy.version.json"
+    let hasAgy = agyBin != nil
+    if hasAgy {
+      var detailParts = [String]()
+      var remainingPercent: Int? = nil
+      if let data = try? Data(contentsOf: URL(fileURLWithPath: agyVersionPath)),
+         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+         let version = json["version"] as? String, version.isEmpty == false {
+        detailParts.append("v" + version)
+      }
+      if let bin = agyBin {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["usage", "--json"]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = Pipe()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+          defer { group.leave() }
+          _ = outPipe.fileHandleForReading.readDataToEndOfFile()
+        }
+        do {
+          try proc.run()
+          if group.wait(timeout: .now() + 5) == .timedOut {
+            proc.terminate()
+          } else {
+            proc.waitUntilExit()
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let resp = json["response"] as? String,
+               let respData = resp.data(using: .utf8),
+               let usage = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+               let groups = usage["groups"] as? [[String: Any]] {
+              var lowest: Double = 1.0
+              var earliestReset: Date? = nil
+              for group in groups {
+                let name = (group["name"] as? String) ?? "Group"
+                if let buckets = group["buckets"] as? [[String: Any]] {
+                  for bucket in buckets {
+                    if let frac = bucket["remaining_fraction"] as? Double {
+                      lowest = min(lowest, frac)
+                    }
+                    if let reset = bucket["reset_time"] as? String {
+                      let f = ISO8601DateFormatter()
+                      f.formatOptions = [.withInternetDateTime]
+                      if let d = f.date(from: reset), earliestReset == nil || d < earliestReset! {
+                        earliestReset = d
+                      }
+                    }
+                  }
+                  if let first = buckets.first, let frac = first["remaining_fraction"] as? Double {
+                    detailParts.append(name + ": " + String(Int((frac * 100).rounded())) + "%")
+                  }
+                }
+              }
+              remainingPercent = Int((lowest * 100).rounded())
+              if let reset = earliestReset {
+                detailParts.append("รีเซ็ต " + ContextMath.formatResetCountdown(until: reset, now: Date()))
+              }
+            }
+          }
+        } catch {
+          detailParts.append(language == .th ? "อ่านโควต้าไม่ได้" : "Could not read quota")
+        }
+      }
+      if detailParts.isEmpty {
+        detailParts.append(fm.fileExists(atPath: home + "/.gemini/oauth_creds.json")
+          ? (language == .th ? "ล็อกอินแล้ว" : "Signed in")
+          : (language == .th ? "ติดตั้งแล้ว" : "Installed"))
+      }
+      let badge: String
+      if let pct = remainingPercent {
+        badge = language == .th ? "เหลือ \(pct)%" : "\(pct)% left"
+      } else {
+        badge = language == .th ? "ติดตั้งแล้ว" : "Installed"
+      }
+      let isRunning = runningNames.contains { $0.contains("agy") || $0.contains("antigravity") }
+      tools.append(
+        ExternalToolDisplay(
+          id: "agy",
+          name: "AGY CLI (Antigravity)",
+          statusBadge: badge,
+          isRunning: isRunning,
+          detail: detailParts.joined(separator: " · "),
+          dashboardURL: "https://antigravity.google",
+          dashboardLabel: "Antigravity",
+          remainingPercent: remainingPercent,
+          isConnected: true
         )
       )
     }

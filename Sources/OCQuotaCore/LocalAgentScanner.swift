@@ -10,6 +10,13 @@ public struct LocalAgentUsageSummary: Equatable, Sendable {
   public let modelName: String?
   public let rateLimitRemainingPercent: Int?
   public let rateLimitResetAt: Date?
+  public let rateLimitWindowMinutes: Int?
+  public let secondaryRateLimitRemainingPercent: Int?
+  public let secondaryRateLimitResetAt: Date?
+  public let secondaryRateLimitWindowMinutes: Int?
+  public let planType: String?
+  public let hasCredits: Bool?
+  public let creditBalance: String?
 
   public init(
     tokensToday: Int = 0,
@@ -19,7 +26,14 @@ public struct LocalAgentUsageSummary: Equatable, Sendable {
     latestActivityAt: Date? = nil,
     modelName: String? = nil,
     rateLimitRemainingPercent: Int? = nil,
-    rateLimitResetAt: Date? = nil
+    rateLimitResetAt: Date? = nil,
+    rateLimitWindowMinutes: Int? = nil,
+    secondaryRateLimitRemainingPercent: Int? = nil,
+    secondaryRateLimitResetAt: Date? = nil,
+    secondaryRateLimitWindowMinutes: Int? = nil,
+    planType: String? = nil,
+    hasCredits: Bool? = nil,
+    creditBalance: String? = nil
   ) {
     self.tokensToday = tokensToday
     self.tokensIn5hWindow = tokensIn5hWindow
@@ -29,6 +43,13 @@ public struct LocalAgentUsageSummary: Equatable, Sendable {
     self.modelName = modelName
     self.rateLimitRemainingPercent = rateLimitRemainingPercent
     self.rateLimitResetAt = rateLimitResetAt
+    self.rateLimitWindowMinutes = rateLimitWindowMinutes
+    self.secondaryRateLimitRemainingPercent = secondaryRateLimitRemainingPercent
+    self.secondaryRateLimitResetAt = secondaryRateLimitResetAt
+    self.secondaryRateLimitWindowMinutes = secondaryRateLimitWindowMinutes
+    self.planType = planType
+    self.hasCredits = hasCredits
+    self.creditBalance = creditBalance
   }
 }
 
@@ -180,14 +201,37 @@ public enum LocalAgentScanner {
       struct RateLimits: Decodable {
         struct Window: Decodable {
           let usedPercent: Double?
+          let windowMinutes: Int?
+          var remaining: Int? { usedPercent.map { Int(max(0, min(100, 100 - $0)).rounded()) } }
+          var resetDate: Date? {
+            guard let epoch = resetsAt, epoch > 0 else { return nil }
+            return Date(timeIntervalSince1970: epoch > 10_000_000_000 ? epoch / 1000 : epoch)
+          }
           let resetsAt: Double?
 
           enum CodingKeys: String, CodingKey {
             case usedPercent = "used_percent"
+            case windowMinutes = "window_minutes"
             case resetsAt = "resets_at"
           }
         }
+        struct Credits: Decodable {
+          let has_credits: Bool?
+          let unlimited: Bool?
+          let balance: String?
+          enum CodingKeys: String, CodingKey { case has_credits, unlimited, balance }
+          init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            has_credits = try values.decodeIfPresent(Bool.self, forKey: .has_credits)
+            unlimited = try values.decodeIfPresent(Bool.self, forKey: .unlimited)
+            balance = (try? values.decode(String.self, forKey: .balance))
+              ?? (try? values.decode(Decimal.self, forKey: .balance)).map { NSDecimalNumber(decimal: $0).stringValue }
+          }
+        }
         let primary: Window?
+        let secondary: Window?
+        let plan_type: String?
+        let credits: Credits?
       }
 
       let type: String?
@@ -231,8 +275,8 @@ public enum LocalAgentScanner {
     var earliest5h: Date?
     var latestAt: Date?
     var latestModel: String?
-    var latestRateLimitPct: Int?
-    var latestRateLimitReset: Date?
+    var latestRateLimitAt: Date?
+    var limits: CodexLogLine.Payload.RateLimits?
 
     for path in files {
       guard let data = readSmallFile(path),
@@ -277,18 +321,9 @@ public enum LocalAgentScanner {
           sessionMaxTotal = totalVal
         }
 
-        if let primary = entry.payload?.rateLimits?.primary,
-           let usedPct = primary.usedPercent
-        {
-          let isNewer = latestAt == nil || (ts != nil && ts! >= latestAt!)
-          if isNewer {
-            latestRateLimitPct = max(0, min(100, Int((100.0 - usedPct).rounded())))
-            if let resetEpoch = primary.resetsAt, resetEpoch > 0 {
-              // Handle both seconds and milliseconds epoch
-              let seconds = resetEpoch > 10_000_000_000 ? resetEpoch / 1000.0 : resetEpoch
-              latestRateLimitReset = Date(timeIntervalSince1970: seconds)
-            }
-          }
+        if let reading = entry.payload?.rateLimits, let ts, ts >= (latestRateLimitAt ?? .distantPast) {
+          latestRateLimitAt = ts
+          limits = reading
         }
       }
 
@@ -314,8 +349,15 @@ public enum LocalAgentScanner {
       earliestIn5hWindow: earliest5h,
       latestActivityAt: latestAt,
       modelName: latestModel,
-      rateLimitRemainingPercent: latestRateLimitPct,
-      rateLimitResetAt: latestRateLimitReset
+      rateLimitRemainingPercent: limits?.primary?.remaining,
+      rateLimitResetAt: limits?.primary?.resetDate,
+      rateLimitWindowMinutes: limits?.primary?.windowMinutes,
+      secondaryRateLimitRemainingPercent: limits?.secondary?.remaining,
+      secondaryRateLimitResetAt: limits?.secondary?.resetDate,
+      secondaryRateLimitWindowMinutes: limits?.secondary?.windowMinutes,
+      planType: limits?.plan_type,
+      hasCredits: limits?.credits?.has_credits,
+      creditBalance: limits?.credits?.balance
     )
   }
 

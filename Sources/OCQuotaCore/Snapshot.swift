@@ -584,6 +584,7 @@ public struct AntigravityStatusSummary: Equatable, Sendable {
 }
 
 public enum AntigravityTracker {
+  public static let defaultReferenceTurns = 80
   public static let rollingWindowSeconds: TimeInterval = 5 * 3600
 
   public static func evaluate(
@@ -710,6 +711,7 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
   public let detail: String
   public let dashboardURL: String?
   public let dashboardLabel: String?
+  public let secondaryRemainingPercent: Int?
   public let remainingPercent: Int?
   /// True when the tool is actually linked on this machine (signed in,
   /// authenticated, server responding) as opposed to merely installed.
@@ -724,6 +726,7 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     dashboardURL: String? = nil,
     dashboardLabel: String? = nil,
     remainingPercent: Int? = nil,
+    secondaryRemainingPercent: Int? = nil,
     isConnected: Bool = false
   ) {
     self.id = id
@@ -734,13 +737,14 @@ public struct ExternalToolDisplay: Equatable, Identifiable, Sendable {
     self.dashboardURL = dashboardURL
     self.dashboardLabel = dashboardLabel
     self.remainingPercent = remainingPercent
+    self.secondaryRemainingPercent = secondaryRemainingPercent
     self.isConnected = isConnected
   }
 
   /// Unified display tier shared with providers: quota-bearing first,
   /// then connected+running, then connected, then installed-only.
   public var displayTier: Int {
-    if remainingPercent != nil { return 0 }
+    if remainingPercent != nil || secondaryRemainingPercent != nil { return 0 }
     if isConnected && isRunning { return 1 }
     if isConnected { return 2 }
     return 3
